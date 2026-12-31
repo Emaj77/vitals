@@ -1,0 +1,18 @@
+[Unit]
+Description=Vitals status agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/vitals.env
+ExecStart=/usr/bin/python3 /opt/vitals/vitals_agent.py
+Restart=always
+RestartSec=10
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+MemoryMax=48M
+
+[Install]
+WantedBy=multi-user.target

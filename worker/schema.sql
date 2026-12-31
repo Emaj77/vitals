@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS reports (
+  key TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  at INTEGER NOT NULL
+);

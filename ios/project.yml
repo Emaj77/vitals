@@ -1,0 +1,53 @@
+name: Vitals
+options:
+  deploymentTarget: { iOS: "18.0" }
+configFiles: { Debug: Secrets.xcconfig, Release: Secrets.xcconfig }
+settings:
+  base:
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  Vitals:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies: [{ target: VitalsWidget }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(VITALS_BUNDLE_ID)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: build/App-Info.plist
+      properties:
+        CFBundleDisplayName: Vitals
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: zh-Hans
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: ["$(VITALS_BUNDLE_ID).refresh"]
+        UIRequiresFullScreen: true
+        ITSAppUsesNonExemptEncryption: false
+        VitalsHost: $(VITALS_HOST)
+        VitalsReadToken: $(VITALS_READ_TOKEN)
+  VitalsWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(VITALS_BUNDLE_ID).widget
+    info:
+      path: build/Widget-Info.plist
+      properties:
+        CFBundleDisplayName: Vitals
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: zh-Hans
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+        VitalsHost: $(VITALS_HOST)
+        VitalsReadToken: $(VITALS_READ_TOKEN)

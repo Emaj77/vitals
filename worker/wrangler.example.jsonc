@@ -1,0 +1,9 @@
+{
+  "name": "vitals",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "vitals.example.com", "custom_domain": true }],
+  "d1_databases": [{ "binding": "DB", "database_name": "vitals", "database_id": "wrangler d1 create vitals 返回的 id" }],
+  "observability": { "enabled": true }
+}

@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+build/
+*.xcodeproj/
+ios/Secrets.xcconfig
+.DS_Store
+__pycache__/
+ios/release.env
+worker/wrangler.jsonc
+.dev.vars*
+*.p8
