@@ -1,52 +1,16 @@
 import SwiftUI
-import WidgetKit
 
 struct BillsView: View {
-    @Environment(\.scenePhase) private var phase
-    private let preview: Bills?
-    @State private var bills: Bills?
-    @State private var known: Bool
-    @State private var failed = false
-
-    init(preview: Bills? = nil) {
-        self.preview = preview
-        _bills = State(initialValue: preview ?? API.cachedBills)
-        _known = State(initialValue: preview != nil || API.hasCachedBills)
-    }
-
     var body: some View {
-        NavigationStack { content.toolbarVisibility(.hidden, for: .navigationBar) }
-            .task(id: phase) {
-                guard preview == nil, phase == .active else { return }
-                await load()
-            }
-    }
-
-    @ViewBuilder private var content: some View {
-        ScrollView {
-            if let bills {
-                VStack(spacing: 14) {
-                    summary(bills)
-                    let upcoming = bills.upcoming(from: today)
-                    if !upcoming.isEmpty { upcomingCard(upcoming, currency: bills.currency) }
-                    if !bills.subs.isEmpty { subsCard(bills) }
-                }
-                .padding(16)
-            } else if known {
-                ContentUnavailableView("还没有账本数据", systemImage: "creditcard")
-                    .padding(.top, 160)
-            } else if failed {
-                ContentUnavailableView("连不上", systemImage: "wifi.slash", description: Text("下拉重试"))
-                    .padding(.top, 160)
+        PageScroll(aurora: Aurora(tint: Color(red: 0.98, green: 0.62, blue: 0.35), second: Color(red: 0.80, green: 0.22, blue: 0.42))) { snapshot in
+            if let bills = snapshot.bills {
+                summary(bills).padding(.top, 12)
+                let upcoming = bills.upcoming(from: today)
+                if !upcoming.isEmpty { upcomingCard(upcoming, currency: bills.currency) }
+                if !bills.subs.isEmpty { subsCard(bills) }
             } else {
-                ProgressView().padding(.top, 240)
+                ContentUnavailableView("还没有账本数据", systemImage: "creditcard").padding(.top, 160)
             }
-        }
-        .frame(maxWidth: .infinity)
-        .background(Color(.systemGroupedBackground))
-        .refreshable {
-            guard preview == nil else { return }
-            await load()
         }
     }
 
@@ -65,9 +29,8 @@ struct BillsView: View {
         }()
         return VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.system(size: 14)).foregroundStyle(.secondary)
-            Text(totals?.total.map { money($0, currency) } ?? "—")
-                .font(.system(size: 28, weight: .semibold, design: .rounded))
-                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Rolling(text: totals?.total.map { money($0, currency) } ?? "—")
+                .font(.system(size: 30, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
             BillsBar(value: progress, height: 5)
             if let pending = totals?.pending, pending > 0 {
                 Text("待扣 \(money(pending, currency))")
@@ -123,17 +86,4 @@ struct BillsView: View {
     }
 
     private var today: Date { Calendar.current.startOfDay(for: .now) }
-
-    private func load() async {
-        do {
-            let fresh = try await API.bills()
-            bills = fresh
-            known = true
-            failed = false
-        } catch is CancellationError {
-        } catch let error as URLError where error.code == .cancelled {
-        } catch {
-            failed = true
-        }
-    }
 }

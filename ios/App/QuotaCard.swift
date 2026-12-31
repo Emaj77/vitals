@@ -19,10 +19,15 @@ struct QuotaCard: View {
             if group.accounts.count > 1 {
                 if group.total.account == nil { total.inset() }
                 ForEach(group.accounts) { quota in
-                    trend(quota) { AccountQuota(quota: quota).inset() }
+                    VStack(alignment: .leading, spacing: 12) {
+                        trend(quota) { AccountQuota(quota: quota) }
+                        timer(quota)
+                    }
+                    .inset()
                 }
             } else {
                 trend(group.total) { AccountQuota(quota: group.total) }
+                timer(group.total)
             }
         }
         .card()
@@ -35,6 +40,11 @@ struct QuotaCard: View {
         return bill.next.map { $0 >= today ? "\(price) · \(relativeDate($0, from: today))" : price } ?? price
     }
 
+    /// 有窗口快用完、几小时内就恢复时，可以放到灵动岛倒计时。
+    @ViewBuilder private func timer(_ quota: Quota) -> some View {
+        if let window = quota.windows.first(where: { $0.part != true && $0.left(at: .now) <= 5 }) { ResetTimer(service: quota.name, window: window) }
+    }
+
     private var total: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("全部 \(group.accounts.count) 个账号").font(.system(size: 13)).foregroundStyle(.secondary)
@@ -44,7 +54,8 @@ struct QuotaCard: View {
 
     private func trend(_ quota: Quota, @ViewBuilder label: () -> some View) -> some View {
         NavigationLink {
-            TrendView(title: quota.account ?? quota.name, key: "quota:\(quota.id)", names: quota.windows.map { ($0.name, $0.label) }, quota: true)
+            TrendPage(key: "quota:\(quota.id)", lines: quota.windows.map { .init(id: $0.name, label: $0.label, kind: .left) }) {}
+                .navigationTitle(quota.account ?? quota.name)
         } label: {
             label().contentShape(.rect)
         }
@@ -79,7 +90,7 @@ private struct WindowMeter: View {
         let even = detail ? window.evenLeft(at: .now) : nil
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Text(window.label).foregroundStyle(.secondary)
+                Text(window.label).foregroundStyle(.secondary).truncationMode(.middle)
                 Spacer(minLength: 4)
                 Text("剩余 \(percent(left))").fontWeight(.semibold).foregroundStyle(levelColor(used))
             }
@@ -114,6 +125,6 @@ private struct WindowMeter: View {
 private extension View {
     func inset() -> some View {
         padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.tertiarySystemGroupedBackground), in: .rect(cornerRadius: 16, style: .continuous))
+            .background(.primary.opacity(0.055), in: .rect(cornerRadius: 16, style: .continuous))
     }
 }

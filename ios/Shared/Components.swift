@@ -32,6 +32,7 @@ func moment(_ date: Date, from now: Date) -> String {
     return "\(c.month!)/\(c.day!)"
 }
 
+/// 进度条，可带匀速刻度。
 struct Bar: View {
     let value: Double
     var height: CGFloat = 4

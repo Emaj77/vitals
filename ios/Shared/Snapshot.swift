@@ -5,6 +5,12 @@ struct Snapshot: Codable, Sendable {
     let hosts: [Host]
     let quotas: [Quota]
     let quotasAt: Date?
+    var usage: Usage?
+    /// host:<id>:cpu -> 48 个半小时点，没数据的为 nil。
+    var sparks: [String: [Double?]]?
+    /// host:<id> 或 service:<主机>:<名称>。
+    var uptime: [String: Uptime]?
+    var bills: Bills?
 
     /// 额度由 Mac mini 上报，它掉线后额度就是旧的。
     var quotasStale: Bool { quotasAt.map { now.timeIntervalSince($0) > Host.offlineAfter } ?? true }
@@ -14,6 +20,45 @@ struct Snapshot: Codable, Sendable {
         Dictionary(grouping: quotas, by: \.name)
             .map { QuotaGroup(name: $0.key, accounts: $0.value, total: .total(of: $0.value, at: date)) }
             .sorted { ($1.total.tightest(at: date).used(at: date), $0.name) < ($0.total.tightest(at: date).used(at: date), $1.name) }
+    }
+}
+
+struct Uptime: Codable, Sendable {
+    /// 最近 24 小时，每格 0–1，没数据为 nil。
+    let hours: [Double?]
+    /// 30 天内的比例。
+    let ratio: Double
+}
+
+/// Magpie 的 AI 用量，花费按 API 价折算，不是实际扣款。
+struct Usage: Codable, Sendable {
+    let today: Period
+    let month: Period?
+
+    struct Period: Codable, Sendable {
+        let cost: Double
+        let calls, errors, tokens, output: Int
+        /// 缓存命中率 0–1。
+        let hit: Double?
+        /// 首字延迟，毫秒。
+        let ttft: Double?
+        /// 每秒输出 token。
+        let speed: Double?
+        let points: [Point]
+        let models, agents: [Row]
+    }
+
+    struct Point: Codable, Sendable {
+        let at: Date
+        let cost: Double
+        let calls, tokens: Int
+    }
+
+    struct Row: Codable, Sendable, Identifiable {
+        let name: String
+        let cost: Double
+        let calls, tokens: Int
+        var id: String { name }
     }
 }
 
@@ -28,6 +73,20 @@ struct Host: Codable, Sendable, Identifiable {
     let disk: Double
     let uptime: Double
     var services: [Service]?
+    var swap: Double?
+    var load: Double?
+    var cores: Int?
+    var memTotal, diskFree, diskTotal: Double?
+    /// 下载、上传，字节/秒。
+    var net: [Double]?
+    var top: [Process]?
+
+    struct Process: Codable, Sendable {
+        let name: String
+        /// 整机占比。
+        let cpu: Double
+        let mem: Double
+    }
 
     var metrics: [Metric] { [Metric(name: "CPU", value: cpu), Metric(name: "内存", value: mem), Metric(name: "磁盘", value: disk)] }
     var highest: Metric { metrics.max { $0.value < $1.value }! }
@@ -86,7 +145,7 @@ struct Quota: Codable, Sendable, Identifiable {
     /// 某窗口的已用比例；被更晚重置且已用满的窗口卡住时，剩下的也用不了，按用满算。
     private func spendable(_ name: String, at date: Date) -> Double? {
         guard let window = windows.first(where: { $0.name == name }) else { return nil }
-        let held = windows.contains { $0.used(at: date) >= 100 && ($0.resetsAt ?? .distantFuture) > (window.resetsAt ?? .distantPast) }
+        let held = windows.contains { $0.part != true && $0.used(at: date) >= 100 && ($0.resetsAt ?? .distantFuture) > (window.resetsAt ?? .distantPast) }
         return held ? 100 : window.used(at: date)
     }
 
@@ -99,6 +158,8 @@ struct Quota: Codable, Sendable, Identifiable {
         /// 按数量计的额度（积分）才有。
         var amount: Double?
         var limit: Double?
+        /// 只管某个模型的额度，用完了不代表整个账号用完。
+        var part: Bool?
         var id: String { name }
 
         var label: String { ["5h": "5 小时", "7d": "7 天", "30d": "本月"][name] ?? name }
@@ -131,11 +192,12 @@ struct Quota: Codable, Sendable, Identifiable {
     }
 
     func tightest(at date: Date) -> Window {
-        windows.max { $0.used(at: date) < $1.used(at: date) } ?? Window(name: "", used: 0, resetsAt: nil)
+        let whole = windows.filter { $0.part != true }
+        return (whole.isEmpty ? windows : whole).max { $0.used(at: date) < $1.used(at: date) } ?? Window(name: "", used: 0, resetsAt: nil)
     }
 }
 
-/// 名称 -> [[epoch 秒, 百分比], ...]
+/// 名称 -> [[epoch 秒, 值], ...]，网速是字节/秒，其余是百分比。
 struct History: Codable, Sendable {
     let series: [String: [[Double]]]
 }
@@ -214,8 +276,12 @@ extension Snapshot {
         return Snapshot(
             now: now,
             hosts: [
-                Host(id: "macmini", name: "Mac mini", at: now, cpu: 9, mem: 64, disk: 72, uptime: 197_000, services: [.init(name: "Magpie", ok: true), .init(name: "Calends", ok: !vpsOffline)]),
-                Host(id: "vps", name: "VPS", at: now.addingTimeInterval(vpsOffline ? -5400 : 0), cpu: 4, mem: 43, disk: 37, uptime: 176_000),
+                Host(id: "macmini", name: "Mac mini", at: now, cpu: 19, mem: 64, disk: 72, uptime: 197_000, services: [.init(name: "Magpie", ok: true), .init(name: "Calends", ok: !vpsOffline)],
+                     swap: 22, load: 3.1, cores: 12, memTotal: 17_179_869_184, diskFree: 68e9, diskTotal: 245e9, net: [1_840_000, 212_000],
+                     top: [.init(name: "WindowServer", cpu: 4.1, mem: 7.1e7), .init(name: "Xcode", cpu: 2.7, mem: 1.9e9), .init(name: "magpie", cpu: 1.7, mem: 4.7e8)]),
+                Host(id: "vps", name: "VPS", at: now.addingTimeInterval(vpsOffline ? -5400 : 0), cpu: 4, mem: 43, disk: 37, uptime: 176_000,
+                     swap: 8, load: 0.12, cores: 2, memTotal: 1_992_294_400, diskFree: 26e9, diskTotal: 40e9, net: [14_200, 22_800],
+                     top: [.init(name: "dockerd", cpu: 0.4, mem: 3.6e7)]),
             ],
             quotas: [
                 q("Claude", [("5h", 34, 3), ("7d", 72, 30)]),
@@ -223,8 +289,39 @@ extension Snapshot {
                 empty, opencode,
                 q("WorkBuddy", [("积分", 6, 28)]),
             ],
-            quotasAt: now
+            quotasAt: now,
+            usage: .sample(now: now),
+            sparks: Dictionary(uniqueKeysWithValues: [("macmini:cpu", 22.0), ("macmini:mem", 64), ("vps:cpu", 6), ("vps:mem", 43)].map { key, base in
+                ("host:\(key)", (0..<48).map { base * (1 + 0.45 * sin(Double($0) / 3.5) + 0.2 * sin(Double($0) * 1.7)) })
+            }),
+            uptime: [
+                "host:macmini": .init(hours: Array(repeating: 1, count: 24), ratio: 1),
+                "host:vps": .init(hours: (0..<24).map { $0 == 15 ? 0.6 : 1 }, ratio: 0.9994),
+                "service:macmini:Magpie": .init(hours: Array(repeating: 1, count: 24), ratio: 1),
+                "service:macmini:Calends": .init(hours: (0..<24).map { $0 < 4 ? nil : $0 > 22 && vpsOffline ? 0.2 : 1 }, ratio: 0.997),
+            ],
+            bills: .sample(now: now)
         )
+    }
+}
+
+extension Usage {
+    static func sample(now: Date) -> Usage {
+        func period(_ count: Int, _ step: Double, _ start: Date, _ scale: Double) -> Period {
+            let points = (0..<count).map { i in
+                let v = max(0, scale * (0.6 + 0.5 * sin(Double(i) / 2.3) + 0.3 * sin(Double(i) * 1.9)))
+                return Point(at: start.addingTimeInterval(Double(i) * step), cost: v, calls: Int(v * 40), tokens: Int(v * 9e6))
+            }
+            let cost = points.map(\.cost).reduce(0, +)
+            func rows(_ names: [String]) -> [Row] {
+                names.enumerated().map { Row(name: $1, cost: cost * [0.58, 0.26, 0.11, 0.05][$0], calls: 4000 / ($0 + 1), tokens: 400_000_000 / ($0 + 1)) }
+            }
+            return Period(cost: cost, calls: points.map(\.calls).reduce(0, +), errors: 12, tokens: points.map(\.tokens).reduce(0, +), output: 8_700_000,
+                          hit: 0.976, ttft: 3028, speed: 198.6, points: points,
+                          models: rows(["Claude Opus 5.6", "GPT-6.3 Astra", "DeepSeek V4.1 Flash", "Gemini 4"]), agents: rows(["Claude Code", "Codex", "Pi"]))
+        }
+        let day = Calendar.current.startOfDay(for: now)
+        return Usage(today: period(24, 3600, day, 7), month: period(30, 86400, day.addingTimeInterval(-29 * 86400), 110))
     }
 }
 
@@ -238,7 +335,7 @@ extension History {
                 .filter { !(90..<115).contains($0.offset) }
                 .map { [$0.element, base + swing * sin(Double($0.offset) / 14) + swing * 0.3 * sin(Double($0.offset) / 3)] }
         }
-        return History(series: ["cpu": wave(35, 25), "mem": wave(72, 6)])
+        return History(series: ["cpu": wave(35, 25), "mem": wave(72, 6), "disk": wave(72, 1), "rx": wave(1.4e6, 9e5), "tx": wave(3e5, 2e5), "5h": wave(40, 30), "7d": wave(50, 9), "30d": wave(80, 3)])
     }
 }
 #endif

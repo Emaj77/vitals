@@ -33,6 +33,8 @@ class AgentTest(unittest.TestCase):
             {"provider": "wb", "name": "WB", "windows": [
                 {"name": "Credits", "used": 9, "aside": True}, {"name": "Total credits", "used": 6, "aside": True}]},
         ])
+        self.assertTrue(out[0].pop("id").startswith("Claude#"))
+        out[1].pop("id")
         self.assertEqual(out, [
             {"name": "Claude", "windows": [{"name": "5h", "used": 3.0, "resetsAt": None}]},
             {"name": "WB", "windows": [{"name": "积分", "used": 6, "resetsAt": None}]},
@@ -53,8 +55,50 @@ class AgentTest(unittest.TestCase):
     def test_counted_window_keeps_amounts(self):
         out = a.slim_quotas([{"provider": "wb", "name": "WB", "plan": "Free", "windows": [
             {"name": "Total credits", "used": 2, "amount": 48.359, "limit": 2360}]}])
-        self.assertEqual(out, [{"name": "WB", "plan": "Free", "windows": [
-            {"name": "积分", "used": 2, "resetsAt": None, "amount": 48.36, "limit": 2360}]}])
+        self.assertEqual(out[0]["windows"], [{"name": "积分", "used": 2, "resetsAt": None, "amount": 48.36, "limit": 2360}])
+
+    def test_model_window_is_marked(self):
+        out = a.slim_quotas([{"provider": "wb", "name": "WB", "windows": [{"name": "m tokens", "used": 100}]}])
+        self.assertTrue(out[0]["windows"][0]["part"])
+
+    def test_id_survives_a_second_account(self):
+        one = {"provider": "c", "name": "C", "user": "x", "pin": "p", "windows": [{"name": "7 days", "used": 1}]}
+        alone, both = a.slim_quotas([one]), a.slim_quotas([one, {**one, "pin": "q"}])
+        self.assertEqual(alone[0]["id"], both[0]["id"])
+        self.assertNotIn("account", alone[0])
+
+    def test_top_processes(self):
+        text = "COMMAND %CPU MEM\nold 99.0 1M\nCOMMAND          %CPU MEM\nego Helper (Rend 24.0 588M+\ntop              12.0 9M\nkernel_task      6.0  2G-\n"
+        self.assertEqual(a.parse_top_processes(text, 12), [("ego Helper (Rend", 2.0, 588 << 20), ("kernel_task", 0.5, 2 << 30)])
+
+    def test_net_counters(self):
+        netstat = ("lo0 16384 <Link#1> 1 0 5 1 0 5 0\n"
+                   "en0 1500 <Link#7> c8:80:00:00:00:00 12 0 1000 8 0 500 0\n"
+                   "en0 1500 192.168.1 192.168.1.2 12 - 1000 8 - 500 -\n"
+                   "en5* 1500 <Link#9> 2 0 10 3 0 20 0\n")
+        self.assertEqual(a.parse_netstat(netstat), (1010, 520))
+        dev = "face |bytes\n    lo: 9 1 0 0 0 0 0 0 9 1 0 0 0 0 0 0\n ens18: 100 7 0 0 0 0 0 0 200 1 0 0 0 0 0 0\ndocker0: 5 1 0 0 0 0 0 0 5 1 0 0 0 0 0 0\n"
+        self.assertEqual(a.parse_net_dev(dev), (100, 200))
+
+    def test_net_rate_needs_two_readings(self):
+        a.LAST_NET = None
+        with mock.patch.object(a.time, "monotonic", side_effect=[100, 160, 220]):
+            self.assertIsNone(a.net_rate((0, 0)))
+            self.assertEqual(a.net_rate((6000, 600)), [100, 10])
+            self.assertIsNone(a.net_rate((10, 10)))
+
+    def test_usage_drops_accounts_and_sessions(self):
+        out = a.slim_usage({
+            "cost": 3.456, "calls": 10, "errors": 1, "input": 100, "output": 50, "cache_read": 300, "timed": 4, "ttft_ms": 2000,
+            "decode_out": 50, "decode_ms": 500, "accounts": [{"name": "me@example.com"}], "sessions": [{"id": "secret"}],
+            "series": [{"time": "2026-12-30T16:20:00Z", "cost": 1, "calls": 2, "input": 3}],
+            "models": [{"id": "x/m-1", "cost": 1, "calls": 1}, {"id": "y/m", "name": "M 1", "cost": 2, "calls": 1}],
+        })
+        self.assertEqual((out["cost"], out["tokens"], out["hit"], out["ttft"], out["speed"]), (3.46, 450, 0.75, 500, 100))
+        self.assertEqual(out["points"], [{"at": 1798647600, "cost": 1, "calls": 2, "tokens": 3}])
+        self.assertEqual(out["models"], [{"name": "M 1", "cost": 3, "calls": 2, "tokens": 0}])
+        self.assertNotIn("example", str(out))
+        self.assertNotIn("secret", str(out))
 
     def test_top_uses_last_sample(self):
         self.assertAlmostEqual(a.parse_top_cpu("CPU usage: 1% user, 1% sys, 98.0% idle\nCPU usage: 9% user, 1% sys, 90.0% idle"), 10)

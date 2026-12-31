@@ -12,6 +12,16 @@ CREATE TABLE IF NOT EXISTS samples (
   PRIMARY KEY (series, at)
 ) WITHOUT ROWID;
 
+-- 告警与恢复记录，留 30 天
+CREATE TABLE IF NOT EXISTS events (
+  at INTEGER NOT NULL,
+  key TEXT NOT NULL,
+  level INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  PRIMARY KEY (at, key)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS devices (
   token TEXT PRIMARY KEY,
   kind TEXT NOT NULL,

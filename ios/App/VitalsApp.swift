@@ -7,25 +7,14 @@ import WidgetKit
 struct VitalsApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @Environment(\.scenePhase) private var phase
+    private var store: Store { delegate.store }
 
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-bills") {
-                BillsView(preview: .sample())
-            } else if ProcessInfo.processInfo.arguments.contains("-billsgallery") {
-                BillsGallery()
-            } else if ProcessInfo.processInfo.arguments.contains("-gallery") {
-                Gallery()
-            } else if ProcessInfo.processInfo.arguments.contains("-quotas") {
-                QuotaGallery()
-            } else if ProcessInfo.processInfo.arguments.contains("-trend") {
-                NavigationStack { TrendView(title: "Mac mini", key: "host:macmini", names: [("cpu", "CPU"), ("mem", "内存"), ("disk", "磁盘")]) }
-            } else {
-                ContentView()
-            }
+            if ProcessInfo.processInfo.arguments.contains("-gallery") { Gallery() } else { ContentView().environment(store) }
             #else
-            ContentView()
+            ContentView().environment(store)
             #endif
         }
         .onChange(of: phase) { _, phase in
@@ -44,7 +33,37 @@ struct VitalsApp: App {
     }
 }
 
-final class AppDelegate: NSObject, UIApplicationDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    #if DEBUG
+    /// -demo 用示例数据，加 -offline 看故障状态；-page <页> 直接打开某页，-host <id> 打开主机，-bottom 滚到底。
+    let store: Store = {
+        let arguments = ProcessInfo.processInfo.arguments
+        let store = Store(demo: arguments.contains("-demo"), offline: arguments.contains("-offline"))
+        if let i = arguments.firstIndex(of: "-page"), let page = Store.Page(rawValue: arguments[i + 1]) { store.page = page }
+        return store
+    }()
+    #else
+    let store = Store()
+    #endif
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .list, .sound])
+    }
+
+    /// 点通知：续费去账本，每日小结去用量，其余看动态。系统在主线程调用。
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler done: @escaping () -> Void) {
+        let key = response.notification.request.content.userInfo["key"] as? String ?? ""
+        MainActor.assumeIsolated { store.page = key.hasPrefix("renew") ? .bills : key == "daily" ? .usage : .events }
+        done()
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
         Task { if let ready = try? await API.register(token: token, kind: "alert") { Push.ready = ready } }
     }

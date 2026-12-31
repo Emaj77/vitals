@@ -272,9 +272,4 @@ extension API {
               let reply = try? JSONDecoder().decode(BillsReply.self, from: data) else { return nil }
         return reply.bills
     }
-
-    /// 区分「缓存过、当时没有账本」和「从没缓存过」。
-    static var hasCachedBills: Bool {
-        UserDefaults.standard.data(forKey: billsKey) != nil
-    }
 }

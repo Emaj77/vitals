@@ -1,124 +1,59 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var phase
+    @Environment(Store.self) private var store
+
     var body: some View {
-        TabView {
-            StatusView()
-                .tabItem { Label("状态", systemImage: "waveform.path.ecg") }
-            BillsView()
-                .tabItem { Label("账本", systemImage: "creditcard") }
+        @Bindable var store = store
+        TabView(selection: $store.page) {
+            Tab("概览", systemImage: "waveform.path.ecg", value: .overview) { OverviewView() }
+            Tab("用量", systemImage: "chart.bar.xaxis", value: .usage) { UsageView() }
+            Tab("账本", systemImage: "creditcard", value: .bills) { BillsView() }
+            Tab("动态", systemImage: "bell", value: .events) { EventsView() }
         }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .sensoryFeedback(.selection, trigger: store.page)
+        .onOpenURL { url in if let page = Store.Page(rawValue: url.host() ?? "") { store.page = page } }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                await store.refresh()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+        .task { if !store.demo { await Push.enable() } }
     }
 }
 
-private struct StatusView: View {
-    @Environment(\.scenePhase) private var phase
-    @State private var snapshot = API.cached
-    @State private var bills = API.cachedBills
-    @State private var failed = false
+/// 各页共用的外壳：背景、滚动、下拉刷新、首次加载和连不上的样子。
+struct PageScroll<Content: View>: View {
+    @Environment(Store.self) private var store
+    let aurora: Aurora
+    @ViewBuilder let content: (Snapshot) -> Content
 
     var body: some View {
-        NavigationStack { list.toolbarVisibility(.hidden, for: .navigationBar) }
-            .task(id: phase) {
-                guard phase == .active else { return }
-                while !Task.isCancelled {
-                    await load()
-                    try? await Task.sleep(for: .seconds(60))
-                }
-            }
-            .task { await Push.enable() }
-    }
-
-    private var list: some View {
         ScrollView {
-            if let snapshot {
-                let confirmed = Date.now.timeIntervalSince(snapshot.now) <= 120
+            if let snapshot = store.snapshot {
                 VStack(spacing: 14) {
-                    if failed {
-                        Text("连不上，数据停在 \(moment(snapshot.now, from: .now))")
+                    if store.failed {
+                        Label("连不上，数据停在 \(moment(snapshot.now, from: .now))", systemImage: "wifi.slash")
                             .font(.footnote).monospacedDigit().foregroundStyle(.orange)
                     }
-                    ForEach(snapshot.hosts) { host in
-                        NavigationLink {
-                            TrendView(title: host.name, key: "host:\(host.id)", names: [("cpu", "CPU"), ("mem", "内存"), ("disk", "磁盘")])
-                        } label: {
-                            VStack(alignment: .leading, spacing: 16) {
-                                HostBlock(host: host, snapshot: snapshot, size: 24, confirmed: confirmed)
-                                if let services = host.services, !services.isEmpty { ServiceGrid(services: services, online: host.online(in: snapshot), confirmed: confirmed) }
-                            }
-                            .card()
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    ForEach(snapshot.quotaGroups(at: .now)) { group in
-                        QuotaCard(group: group, bill: bills?.sub(forQuota: group.total))
-                            .opacity(snapshot.quotasStale ? 0.4 : 1)
-                    }
-                    if !failed {
-                        Text(moment(snapshot.now, from: .now))
-                            .font(.footnote).monospacedDigit().foregroundStyle(.secondary).padding(.top, 6)
-                    }
+                    content(snapshot)
                 }
-                .padding(16)
-            } else if failed {
-                ContentUnavailableView("连不上", systemImage: "wifi.slash", description: Text("下拉重试"))
-                    .padding(.top, 160)
+                .padding(.horizontal, 16).padding(.bottom, 24)
+            } else if store.failed {
+                ContentUnavailableView("连不上", systemImage: "wifi.slash", description: Text("下拉重试")).padding(.top, 160)
             } else {
                 ProgressView().padding(.top, 240)
             }
         }
+        #if DEBUG
+        .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-bottom") ? .bottom : .top)
+        #endif
         .frame(maxWidth: .infinity)
-        .background(Color(.systemGroupedBackground))
-        .refreshable { await load() }
-    }
-
-    private func load() async {
-        async let status: Void = loadStatus()
-        async let ledger: Void = loadBills()
-        _ = await (status, ledger)
-    }
-
-    private func loadStatus() async {
-        do {
-            let fresh = try await API.fetch()
-            snapshot = fresh
-            failed = false
-            await Alerts.check(fresh)
-        } catch is CancellationError {
-        } catch let error as URLError where error.code == .cancelled {
-        } catch {
-            failed = true
-        }
-    }
-
-    private func loadBills() async {
-        if let fresh = try? await API.bills() { bills = fresh }
-    }
-}
-
-private struct ServiceGrid: View {
-    let services: [Host.Service]
-    let online: Bool
-    let confirmed: Bool
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), alignment: .leading)], alignment: .leading, spacing: 8) {
-            ForEach(services) { service in
-                HStack(spacing: 6) {
-                    Circle().fill(!confirmed ? .gray : service.ok ? .green : .red).frame(width: 7, height: 7)
-                    Text(service.name).foregroundStyle(service.ok ? AnyShapeStyle(.primary) : AnyShapeStyle(.red)).lineLimit(1)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(service.ok ? "正常" : "挂了")
-            }
-        }
-        .font(.system(size: 14)).opacity(online ? 1 : 0.35)
-    }
-}
-
-extension View {
-    func card() -> some View {
-        padding(18).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 24, style: .continuous))
+        .background { aurora }
+        .refreshable { await store.refresh() }
     }
 }

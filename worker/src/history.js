@@ -6,8 +6,10 @@ export const KEEP = 35 * DAY;
 // 窗口总长和用来估算速度的回看时长
 const WINDOWS = { "5h": [5 * HOUR, HOUR], "7d": [7 * DAY, DAY], "30d": [30 * DAY, 3 * DAY] };
 
-export const hostSeries = (id, host) => ["cpu", "mem", "disk"].map((m) => [`host:${id}:${m}`, host[m]]);
-/** 同一服务有多个账号时用 id 区分，否则就是名称。 */
+export const HOST_METRICS = ["cpu", "mem", "disk", "rx", "tx"];
+export const hostSeries = (id, host) =>
+  HOST_METRICS.map((m) => [`host:${id}:${m}`, { rx: host.net?.[0], tx: host.net?.[1] }[m] ?? host[m]]);
+/** 采集端给每个账号固定的 id；旧版采集端没有时用名称。 */
 export const quotaKey = (q) => `quota:${q.id ?? q.name}`;
 export const quotaSeries = (quotas) => quotas.flatMap((q) => q.windows.map((w) => [`${quotaKey(q)}:${w.name}`, w.used]));
 
@@ -49,8 +51,27 @@ export async function withForecast(db, quotas, now) {
 export async function history(db, names, prefix, hours, now) {
   const step = hours > 24 ? 1800 : STEP;
   const query = db.prepare(
-    "SELECT at / ?3 * ?3 AS t, ROUND(AVG(value), 1) AS v FROM samples WHERE series = ?1 AND at >= ?2 GROUP BY t ORDER BY t",
+    "SELECT at / CAST(?3 AS INTEGER) * CAST(?3 AS INTEGER) AS t, ROUND(AVG(value), 1) AS v FROM samples WHERE series = ?1 AND at >= ?2 GROUP BY t ORDER BY t",
   );
   const rows = await db.batch(names.map((n) => query.bind(`${prefix}:${n}`, now - hours * HOUR, step)));
   return Object.fromEntries(names.map((n, i) => [n, rows[i].results.map((r) => [r.t, r.v])]));
+}
+
+const SPARK_STEP = 1800;
+
+// D1 把 JS 数字按小数绑定，不 CAST 的话除法不取整，分组就失效了
+/** 概览卡片上的 24 小时小曲线：每半小时一个点，没数据的格子为 null。 */
+export async function sparks(db, ids, now) {
+  const series = ids.flatMap((id) => ["cpu", "mem"].map((m) => `host:${id}:${m}`));
+  if (!series.length) return {};
+  const end = Math.floor(now / SPARK_STEP);
+  const query = db.prepare("SELECT at / CAST(?3 AS INTEGER) AS slot, ROUND(AVG(value), 1) AS v FROM samples WHERE series = ?1 AND at >= ?2 GROUP BY slot");
+  const rows = await db.batch(series.map((s) => query.bind(s, (end - 47) * SPARK_STEP, SPARK_STEP)));
+  return Object.fromEntries(
+    series.map((s, i) => {
+      const line = Array(48).fill(null);
+      for (const { slot, v } of rows[i].results) if (slot <= end) line[slot - end + 47] = v;
+      return [s, line];
+    }),
+  );
 }

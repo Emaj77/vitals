@@ -114,7 +114,7 @@ export function conditions(status) {
       if (!quota || typeof quota.name !== "string" || !Array.isArray(quota.windows)) continue;
       const title = quota.account ? `${quota.name}（${quota.account}）` : quota.name;
       for (const win of quota.windows) {
-        if (!win || typeof win.name !== "string" || !isNum(win.used)) continue;
+        if (!win || win.part || typeof win.name !== "string" || !isNum(win.used)) continue;
         const used = win.resetsAt != null && win.resetsAt <= now ? 0 : win.used;
         const pct = Math.round(used);
         const level = pct >= QUOTA_CRIT ? 2 : pct >= QUOTA_WARN ? 1 : 0;

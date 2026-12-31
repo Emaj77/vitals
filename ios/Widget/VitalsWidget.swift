@@ -80,6 +80,7 @@ struct BillsEntryView: View {
     var body: some View {
         BillsWidgetView(entry: entry, family: family)
             .containerBackground(for: .widget) { WidgetBackdrop() }
+            .widgetURL(URL(string: "vitals://bills"))
     }
 }
 
@@ -95,7 +96,7 @@ struct VitalsWidget: Widget {
         StaticConfiguration(kind: "status", provider: Provider()) { EntryView(entry: $0) }
             .configurationDisplayName("Vitals")
             .description("订阅额度、VPS 和 Mac mini")
-            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular])
+            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular, .accessoryInline])
             .pushHandler(PushHandler.self)
     }
 }
@@ -114,5 +115,7 @@ struct VitalsWidgetBundle: WidgetBundle {
     var body: some Widget {
         VitalsWidget()
         BillsWidget()
+        UsageWidget()
+        ResetLiveActivity()
     }
 }

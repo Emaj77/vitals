@@ -36,7 +36,15 @@ async function send(env, token, device, message) {
     body: JSON.stringify(
       widget
         ? { aps: { "content-changed": true } }
-        : { aps: { alert: { title: message.title, body: message.body }, sound: "default", "thread-id": message.key } },
+        : {
+            aps: {
+              alert: { title: message.title, body: message.body },
+              "thread-id": message.key,
+              // 免打扰时只进通知中心，不响也不亮屏
+              ...(message.quiet ? { "interruption-level": "passive" } : { sound: "default" }),
+            },
+            key: message.key,
+          },
     ),
   });
   if (response.ok) return true;

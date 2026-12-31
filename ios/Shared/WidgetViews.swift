@@ -33,6 +33,7 @@ struct StatusWidgetView<Refresh: View>: View {
             case .systemLarge: large(snapshot)
             case .accessoryRectangular: rectangular(snapshot)
             case .accessoryCircular: circular(snapshot)
+            case .accessoryInline: inline(snapshot)
             default: medium(snapshot)
             }
         } else {
@@ -137,7 +138,7 @@ struct StatusWidgetView<Refresh: View>: View {
                 HStack(spacing: 12) {
                     LogoRing(name: quota.name, value: 100 - used, size: 40, color: quotaColor(used: used))
                     VStack(spacing: 3) {
-                        ForEach(quota.windows) { WindowRow(window: $0, date: entry.date) }
+                        ForEach(quota.windows.filter { $0.part != true }) { WindowRow(window: $0, date: entry.date) }
                         if let window = quota.running(at: entry.date) {
                             RunsOut(window: window, date: entry.date).font(.system(size: 11))
                         }
@@ -182,6 +183,12 @@ struct StatusWidgetView<Refresh: View>: View {
         .font(.system(size: 14, weight: .semibold, design: .rounded)).lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .opacity(entry.stale ? 0.5 : 1)
+    }
+
+    /// 锁屏时钟上方那一行：有事先说事，没事报最紧的额度。
+    private func inline(_ snapshot: Snapshot) -> some View {
+        let quota = snapshot.quotaGroups(at: entry.date).first
+        return Text(snapshot.issues(at: entry.date).first?.title ?? quota.map { "\($0.name) \(percent($0.total.tightest(at: entry.date).left(at: entry.date)))" } ?? "一切正常")
     }
 
     @ViewBuilder private func circular(_ snapshot: Snapshot) -> some View {

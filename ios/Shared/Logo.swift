@@ -7,7 +7,7 @@ struct Logo: View {
     let name: String
     let size: CGFloat
     var mono = false
-    /// 账本订阅名只要包含已有标志名就复用（如 "Claude Pro"）。
+    /// 订阅名、模型名只要包含已有标志名就复用（如 "Claude Pro"）。
     var contains = false
 
     private struct Mark {
@@ -23,6 +23,8 @@ struct Logo: View {
         "ChatGPT": Mark(image: "openai", scale: 0.6, tint: Color(.systemBackground), disc: .primary),
         "OpenCode Go": Mark(image: "opencode", monoImage: "opencode-mono", scale: 0.6, disc: Color(.opencodeDisc)),
         "WorkBuddy": Mark(image: "workbuddy", monoImage: "workbuddy-mono", scale: 1, disc: .clear),
+        "DeepSeek": Mark(image: "deepseek", monoImage: "deepseek-mono", scale: 0.66, disc: Color(red: 0.92, green: 0.94, blue: 1.0)),
+        "Gemini": Mark(image: "gemini-mono", scale: 0.62, tint: Color(red: 0.19, green: 0.53, blue: 1.0), disc: Color(red: 0.93, green: 0.95, blue: 1.0)),
         "VPS": Mark(image: "ubuntu", scale: 0.66, tint: .white, disc: Color(red: 0.914, green: 0.329, blue: 0.125)),
     ]
 
@@ -38,6 +40,8 @@ struct Logo: View {
     private var resolvedName: String {
         if Self.marks[name] != nil || !contains { return name }
         let lower = name.lowercased()
+        if lower.contains("gpt") || lower.contains("codex") { return "ChatGPT" }
+        if lower.contains("opencode") { return "OpenCode Go" }
         return Self.marks.keys.first { lower.contains($0.lowercased()) } ?? name
     }
 
