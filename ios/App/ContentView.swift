@@ -1,5 +1,4 @@
 import SwiftUI
-import WidgetKit
 
 struct ContentView: View {
     var body: some View {
@@ -33,14 +32,19 @@ private struct StatusView: View {
     private var list: some View {
         ScrollView {
             if let snapshot {
+                let confirmed = Date.now.timeIntervalSince(snapshot.now) <= 120
                 VStack(spacing: 14) {
+                    if failed {
+                        Text("连不上，数据停在 \(moment(snapshot.now, from: .now))")
+                            .font(.footnote).monospacedDigit().foregroundStyle(.orange)
+                    }
                     ForEach(snapshot.hosts) { host in
                         NavigationLink {
                             TrendView(title: host.name, key: "host:\(host.id)", names: [("cpu", "CPU"), ("mem", "内存"), ("disk", "磁盘")])
                         } label: {
                             VStack(alignment: .leading, spacing: 16) {
-                                HostBlock(host: host, snapshot: snapshot, size: 24)
-                                if let services = host.services, !services.isEmpty { ServiceGrid(services: services, online: host.online(in: snapshot)) }
+                                HostBlock(host: host, snapshot: snapshot, size: 24, confirmed: confirmed)
+                                if let services = host.services, !services.isEmpty { ServiceGrid(services: services, online: host.online(in: snapshot), confirmed: confirmed) }
                             }
                             .card()
                         }
@@ -71,14 +75,12 @@ private struct StatusView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    Text(failed ? "连不上，数据停在 \(moment(snapshot.now, from: .now))" : clock(snapshot.now))
-                        .font(.footnote).monospacedDigit()
-                        .foregroundStyle(failed ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                        .padding(.top, 6)
+                    if !failed {
+                        Text(moment(snapshot.now, from: .now))
+                            .font(.footnote).monospacedDigit().foregroundStyle(.secondary).padding(.top, 6)
+                    }
                 }
                 .padding(16)
-                // 缓存只是占位，拿到新数据前不能看起来像现状
-                .opacity(Date.now.timeIntervalSince(snapshot.now) > 120 ? 0.35 : 1)
             } else if failed {
                 ContentUnavailableView("连不上", systemImage: "wifi.slash", description: Text("下拉重试"))
                     .padding(.top, 160)
@@ -92,37 +94,39 @@ private struct StatusView: View {
     }
 
     private func load() async {
+        async let status: Void = loadStatus()
+        async let ledger: Void = loadBills()
+        _ = await (status, ledger)
+    }
+
+    private func loadStatus() async {
         do {
             let fresh = try await API.fetch()
             snapshot = fresh
             failed = false
             await Alerts.check(fresh)
-            WidgetCenter.shared.reloadAllTimelines()
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
         } catch {
             failed = true
         }
-        do {
-            let fresh = try await API.bills()
-            if fresh?.at != bills?.at { WidgetCenter.shared.reloadTimelines(ofKind: "bills") }
-            bills = fresh
-        } catch is CancellationError {
-        } catch let error as URLError where error.code == .cancelled {
-        } catch {
-        }
+    }
+
+    private func loadBills() async {
+        if let fresh = try? await API.bills() { bills = fresh }
     }
 }
 
 private struct ServiceGrid: View {
     let services: [Host.Service]
     let online: Bool
+    let confirmed: Bool
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), alignment: .leading)], alignment: .leading, spacing: 8) {
             ForEach(services) { service in
                 HStack(spacing: 6) {
-                    Circle().fill(service.ok ? .green : .red).frame(width: 7, height: 7)
+                    Circle().fill(!confirmed ? .gray : service.ok ? .green : .red).frame(width: 7, height: 7)
                     Text(service.name).foregroundStyle(service.ok ? AnyShapeStyle(.primary) : AnyShapeStyle(.red)).lineLimit(1)
                 }
                 .accessibilityElement(children: .combine)

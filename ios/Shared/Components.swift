@@ -48,12 +48,13 @@ struct HostBlock: View {
     let host: Host
     let snapshot: Snapshot
     var size: CGFloat = 15
+    var confirmed = true
 
     var body: some View {
         let online = host.online(in: snapshot)
         VStack(alignment: .leading, spacing: size * 0.65) {
             HStack(spacing: size * 0.5) {
-                HostLogo(host: host, snapshot: snapshot, size: size * 1.75)
+                HostLogo(host: host, snapshot: snapshot, size: size * 1.75, confirmed: confirmed)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(host.name).font(.system(size: size * 0.9, weight: .semibold))
                     if !online {
@@ -86,6 +87,8 @@ struct HostLogo: View {
     let host: Host
     let snapshot: Snapshot
     let size: CGFloat
+    /// 还没拿到新数据时状态点用灰色，不冒充现状。
+    var confirmed = true
 
     var body: some View {
         let online = host.online(in: snapshot)
@@ -99,9 +102,9 @@ struct HostLogo: View {
                 .compositingGroup()
             }
             .overlay(alignment: .bottomTrailing) {
-                Circle().fill(!online ? .red : host.servicesOK ? .green : .orange).frame(width: dot, height: dot)
+                Circle().fill(!confirmed ? .gray : !online ? .red : host.servicesOK ? .green : .orange).frame(width: dot, height: dot)
                     .offset(x: dot * 0.1, y: dot * 0.1)
-                    .accessibilityLabel(!online ? "离线" : host.servicesOK ? "在线" : "有服务挂了")
+                    .accessibilityLabel(!confirmed ? "更新中" : !online ? "离线" : host.servicesOK ? "在线" : "有服务挂了")
             }
     }
 }

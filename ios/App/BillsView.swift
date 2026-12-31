@@ -130,7 +130,6 @@ struct BillsView: View {
             bills = fresh
             known = true
             failed = false
-            WidgetCenter.shared.reloadTimelines(ofKind: "bills")
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
         } catch {

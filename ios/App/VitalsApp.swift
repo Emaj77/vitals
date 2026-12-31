@@ -27,7 +27,10 @@ struct VitalsApp: App {
             #endif
         }
         .onChange(of: phase) { _, phase in
-            if phase == .background { Alerts.schedule() }
+            guard phase == .background else { return }
+            Alerts.schedule()
+            // 小组件只在离开 App 后才看得到，前台刷新只会和 App 抢网络
+            WidgetCenter.shared.reloadAllTimelines()
         }
         .backgroundTask(.appRefresh(Alerts.taskID)) {
             Alerts.schedule()
