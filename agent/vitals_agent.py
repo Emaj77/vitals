@@ -4,15 +4,20 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 WINDOW_NAMES = {"5 hours": "5h", "7 days": "7d", "Month": "30d", "Total credits": "积分"}
+SERVICE_TIMEOUT = 5
+RETRY_DELAY = 1
 
 
 def run(*cmd):
@@ -104,6 +109,55 @@ def quotas(url):
         return slim_quotas(json.load(r)["data"])
 
 
+def parse_services(text):
+    out = []
+    for item in (text or "").split(";"):
+        item = item.strip()
+        if not item or "=" not in item:
+            continue
+        name, url = item.split("=", 1)
+        name, url = name.strip(), url.strip()
+        if name and url:
+            out.append((name, url))
+    return out
+
+
+def _probe(url):
+    p = urllib.parse.urlparse(url)
+    scheme = p.scheme.lower()
+    if scheme == "tcp":
+        with socket.create_connection((p.hostname, p.port), timeout=SERVICE_TIMEOUT):
+            return True
+    if scheme in ("http", "https"):
+        try:
+            with DIRECT.open(url, timeout=SERVICE_TIMEOUT) as r:
+                return r.status < 500
+        except urllib.error.HTTPError as e:
+            return e.code < 500
+    return False
+
+
+def check_service(url):
+    for attempt in range(2):
+        try:
+            if _probe(url):
+                return True
+        except Exception:
+            pass
+        if attempt == 0:
+            time.sleep(RETRY_DELAY)
+    return False
+
+
+def services(text):
+    items = parse_services(text)
+    if not items:
+        return []
+    with ThreadPoolExecutor(max_workers=min(8, len(items))) as pool:
+        oks = list(pool.map(lambda item: check_service(item[1]), items))
+    return [{"name": name, "ok": ok} for (name, _), ok in zip(items, oks)]
+
+
 def send(body):
     request = urllib.request.Request(
         os.environ["VITALS_URL"] + "/report",
@@ -130,6 +184,9 @@ def once():
             body["quotas"] = quotas(url)
         except Exception as e:
             print("quotas:", repr(e), file=sys.stderr, flush=True)
+    text = os.environ.get("VITALS_SERVICES")
+    if text:
+        body["host"]["services"] = services(text)
     if "--print" in sys.argv:
         print(json.dumps(body, ensure_ascii=False, indent=1))
     else:

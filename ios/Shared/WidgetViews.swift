@@ -135,6 +135,9 @@ struct StatusWidgetView<Refresh: View>: View {
                     LogoRing(name: quota.name, value: quota.tightest(at: entry.date).used(at: entry.date), size: 40)
                     VStack(spacing: 3) {
                         ForEach(quota.windows) { WindowRow(window: $0, date: entry.date) }
+                        if let window = quota.running(at: entry.date) {
+                            RunsOut(window: window, date: entry.date).font(.system(size: 11))
+                        }
                     }
                 }
                 .opacity(snapshot.quotasStale ? 0.4 : 1)

@@ -5,12 +5,19 @@ import WidgetKit
 
 @main
 struct VitalsApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-gallery") { Gallery() } else { ContentView() }
+            if ProcessInfo.processInfo.arguments.contains("-gallery") {
+                Gallery()
+            } else if ProcessInfo.processInfo.arguments.contains("-trend") {
+                NavigationStack { TrendView(title: "Mac mini", key: "host:macmini", names: [("cpu", "CPU"), ("mem", "内存"), ("disk", "磁盘")]) }
+            } else {
+                ContentView()
+            }
             #else
             ContentView()
             #endif
@@ -28,6 +35,27 @@ struct VitalsApp: App {
     }
 }
 
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        Task { if let ready = try? await API.register(token: token, kind: "alert") { Push.ready = ready } }
+    }
+}
+
+enum Push {
+    /// 后端能推送时，本地不再重复提醒。
+    static var ready: Bool {
+        get { UserDefaults.standard.bool(forKey: "push") }
+        set { UserDefaults.standard.set(newValue, forKey: "push") }
+    }
+
+    @MainActor static func enable() async {
+        guard (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true else { return }
+        #if !targetEnvironment(simulator)
+        UIApplication.shared.registerForRemoteNotifications()
+        #endif
+    }
+}
+
 enum Alerts {
     static let taskID = "\(Bundle.main.bundleIdentifier!).refresh"
 
@@ -37,13 +65,14 @@ enum Alerts {
         try? BGTaskScheduler.shared.submit(request)
     }
 
-    /// 主机掉线、恢复各提醒一次。
+    /// 后端没配推送时的后备：主机掉线、恢复各提醒一次。
     static func check(_ snapshot: Snapshot) async {
         for host in snapshot.hosts {
             let key = "offline.\(host.id)"
             let offline = !host.online(in: snapshot)
             guard offline != UserDefaults.standard.bool(forKey: key) else { continue }
             UserDefaults.standard.set(offline, forKey: key)
+            if Push.ready { continue }
             let content = UNMutableNotificationContent()
             content.title = offline ? "\(host.name) 离线" : "\(host.name) 恢复在线"
             if offline { content.body = "最后上报 \(moment(host.at, from: snapshot.now))" }

@@ -1,5 +1,4 @@
 import SwiftUI
-import UserNotifications
 import WidgetKit
 
 struct ContentView: View {
@@ -8,22 +7,49 @@ struct ContentView: View {
     @State private var failed = false
 
     var body: some View {
+        NavigationStack { list.toolbarVisibility(.hidden, for: .navigationBar) }
+            .task(id: phase) {
+                guard phase == .active else { return }
+                while !Task.isCancelled {
+                    await load()
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
+            .task { await Push.enable() }
+    }
+
+    private var list: some View {
         ScrollView {
             if let snapshot {
                 VStack(spacing: 14) {
                     ForEach(snapshot.hosts) { host in
-                        HostBlock(host: host, snapshot: snapshot, size: 24).card()
+                        NavigationLink {
+                            TrendView(title: host.name, key: "host:\(host.id)", names: [("cpu", "CPU"), ("mem", "内存"), ("disk", "磁盘")])
+                        } label: {
+                            VStack(alignment: .leading, spacing: 16) {
+                                HostBlock(host: host, snapshot: snapshot, size: 24)
+                                if let services = host.services, !services.isEmpty { ServiceGrid(services: services, online: host.online(in: snapshot)) }
+                            }
+                            .card()
+                        }
+                        .buttonStyle(.plain)
                     }
                     ForEach(snapshot.quotasByPressure(at: .now)) { quota in
+                        NavigationLink {
+                            TrendView(title: quota.name, key: "quota:\(quota.name)", names: quota.windows.map { ($0.name, $0.name) })
+                        } label: {
                         HStack(spacing: 18) {
                             LogoRing(name: quota.name, value: quota.tightest(at: .now).used(at: .now), size: 68)
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(quota.name).font(.system(size: 18, weight: .semibold))
                                 ForEach(quota.windows) { WindowRow(window: $0, date: .now, size: 14) }
+                                if let window = quota.running(at: .now) { RunsOut(window: window, date: .now).font(.system(size: 14)) }
                             }
                         }
                         .opacity(snapshot.quotasStale ? 0.4 : 1)
                         .card()
+                        }
+                        .buttonStyle(.plain)
                     }
                     Text(failed ? "连不上，数据停在 \(moment(snapshot.now, from: .now))" : clock(snapshot.now))
                         .font(.footnote).monospacedDigit()
@@ -43,14 +69,6 @@ struct ContentView: View {
         .frame(maxWidth: .infinity)
         .background(Color(.systemGroupedBackground))
         .refreshable { await load() }
-        .task(id: phase) {
-            guard phase == .active else { return }
-            while !Task.isCancelled {
-                await load()
-                try? await Task.sleep(for: .seconds(60))
-            }
-        }
-        .task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) }
     }
 
     private func load() async {
@@ -65,6 +83,25 @@ struct ContentView: View {
         } catch {
             failed = true
         }
+    }
+}
+
+private struct ServiceGrid: View {
+    let services: [Host.Service]
+    let online: Bool
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), alignment: .leading)], alignment: .leading, spacing: 8) {
+            ForEach(services) { service in
+                HStack(spacing: 6) {
+                    Circle().fill(service.ok ? .green : .red).frame(width: 7, height: 7)
+                    Text(service.name).foregroundStyle(service.ok ? AnyShapeStyle(.primary) : AnyShapeStyle(.red)).lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(service.ok ? "正常" : "挂了")
+            }
+        }
+        .font(.system(size: 14)).opacity(online ? 1 : 0.35)
     }
 }
 

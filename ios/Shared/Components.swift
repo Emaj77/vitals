@@ -99,9 +99,9 @@ struct HostLogo: View {
                 .compositingGroup()
             }
             .overlay(alignment: .bottomTrailing) {
-                Circle().fill(online ? .green : .red).frame(width: dot, height: dot)
+                Circle().fill(!online ? .red : host.servicesOK ? .green : .orange).frame(width: dot, height: dot)
                     .offset(x: dot * 0.1, y: dot * 0.1)
-                    .accessibilityLabel(online ? "在线" : "离线")
+                    .accessibilityLabel(!online ? "离线" : host.servicesOK ? "在线" : "有服务挂了")
             }
     }
 }
@@ -123,5 +123,16 @@ struct WindowRow: View {
         }
         .font(.system(size: size)).monospacedDigit().lineLimit(1)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// 照近期速度会在重置前用完。
+struct RunsOut: View {
+    let window: Quota.Window
+    let date: Date
+
+    var body: some View {
+        Text("\(window.name) 预计 \(moment(window.fullAt!, from: date)) 用完")
+            .monospacedDigit().foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
     }
 }

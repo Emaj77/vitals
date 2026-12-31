@@ -2,7 +2,7 @@
 import SwiftUI
 import WidgetKit
 
-/// 用真机尺寸预览各规格小组件：启动参数 -gallery，加 -offline 看掉线状态。
+/// 用真机尺寸预览各规格小组件：启动参数 -gallery，加 -offline 看掉线状态；-trend 看历史曲线。
 struct Gallery: View {
     @State private var snapshot: Snapshot?
 

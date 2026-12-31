@@ -3,3 +3,18 @@ CREATE TABLE IF NOT EXISTS reports (
   payload TEXT NOT NULL,
   at INTEGER NOT NULL
 );
+
+-- 每 5 分钟一个点，留 35 天。series：host:<id>:cpu、quota:<名称>:<窗口>
+CREATE TABLE IF NOT EXISTS samples (
+  series TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  value REAL NOT NULL,
+  PRIMARY KEY (series, at)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS devices (
+  token TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  sandbox INTEGER NOT NULL,
+  at INTEGER NOT NULL
+);

@@ -47,6 +47,13 @@ struct EntryView: View {
     }
 }
 
+struct PushHandler: WidgetPushHandler {
+    func pushTokenDidChange(_ pushInfo: WidgetPushInfo, widgets: [WidgetInfo]) {
+        let token = pushInfo.token
+        Task { _ = try? await API.register(token: token, kind: "widget") }
+    }
+}
+
 @main
 struct VitalsWidget: Widget {
     var body: some WidgetConfiguration {
@@ -54,5 +61,6 @@ struct VitalsWidget: Widget {
             .configurationDisplayName("Vitals")
             .description("订阅额度、VPS 和 Mac mini")
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular])
+            .pushHandler(PushHandler.self)
     }
 }

@@ -1,6 +1,21 @@
+import os
+import socket
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
 
 import vitals_agent as a
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        code = int(self.path.strip("/") or 200)
+        self.send_response(code)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
 
 
 class AgentTest(unittest.TestCase):
@@ -25,6 +40,88 @@ class AgentTest(unittest.TestCase):
 
     def test_top_uses_last_sample(self):
         self.assertAlmostEqual(a.parse_top_cpu("CPU usage: 1% user, 1% sys, 98.0% idle\nCPU usage: 9% user, 1% sys, 90.0% idle"), 10)
+
+
+class ServiceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.http = HTTPServer(("127.0.0.1", 0), Handler)
+        cls.base = "http://127.0.0.1:%d" % cls.http.server_address[1]
+        threading.Thread(target=cls.http.serve_forever, daemon=True).start()
+        cls.tcp = socket.socket()
+        cls.tcp.bind(("127.0.0.1", 0))
+        cls.tcp.listen(5)
+        cls.tcp_port = cls.tcp.getsockname()[1]
+        cls.accept = threading.Thread(target=cls._accept_loop, daemon=True)
+        cls.accept.start()
+        # 找一个没人监听的端口，用于连接被拒
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        cls.closed_port = s.getsockname()[1]
+        s.close()
+
+    @classmethod
+    def _accept_loop(cls):
+        try:
+            while True:
+                conn, _ = cls.tcp.accept()
+                conn.close()
+        except OSError:
+            pass
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.http.shutdown()
+        cls.http.server_close()
+        cls.tcp.close()
+
+    def setUp(self):
+        self._delay = a.RETRY_DELAY
+        a.RETRY_DELAY = 0.02
+
+    def tearDown(self):
+        a.RETRY_DELAY = self._delay
+
+    def test_parse_services(self):
+        self.assertEqual(
+            a.parse_services(" Magpie = http://127.0.0.1:3425/health ; 中继=tcp://10.0.0.1:8443;; 空的= "),
+            [("Magpie", "http://127.0.0.1:3425/health"), ("中继", "tcp://10.0.0.1:8443")],
+        )
+        self.assertEqual(a.parse_services(""), [])
+
+    def test_http_status(self):
+        self.assertTrue(a.check_service(self.base + "/200"))
+        self.assertTrue(a.check_service(self.base + "/404"))
+        self.assertFalse(a.check_service(self.base + "/500"))
+
+    def test_tcp_and_refused(self):
+        self.assertTrue(a.check_service("tcp://127.0.0.1:%d" % self.tcp_port))
+        self.assertFalse(a.check_service("tcp://127.0.0.1:%d" % self.closed_port))
+
+    def test_services_keeps_order(self):
+        text = "a=%s/200;b=tcp://127.0.0.1:%d;c=%s/500" % (self.base, self.tcp_port, self.base)
+        self.assertEqual(a.services(text), [
+            {"name": "a", "ok": True}, {"name": "b", "ok": True}, {"name": "c", "ok": False},
+        ])
+
+    def test_once_includes_services_without_address(self):
+        captured = {}
+        env = {"VITALS_SERVICES": "Magpie=%s/200" % self.base, "VITALS_NAME": "x"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(a, "host", return_value={"name": "x"}), \
+                mock.patch.object(a, "send", side_effect=lambda body: captured.update(body)), \
+                mock.patch("sys.argv", ["vitals_agent.py", "--once"]):
+            a.once()
+        self.assertEqual(captured["host"]["services"], [{"name": "Magpie", "ok": True}])
+        self.assertNotIn(self.base, str(captured))
+
+        captured = {}
+        with mock.patch.dict(os.environ, {"VITALS_NAME": "x"}, clear=True), \
+                mock.patch.object(a, "host", return_value={"name": "x"}), \
+                mock.patch.object(a, "send", side_effect=lambda body: captured.update(body)), \
+                mock.patch("sys.argv", ["vitals_agent.py", "--once"]):
+            a.once()
+        self.assertNotIn("services", captured["host"])
 
 
 if __name__ == "__main__":
