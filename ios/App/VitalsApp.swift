@@ -17,6 +17,8 @@ struct VitalsApp: App {
                 BillsGallery()
             } else if ProcessInfo.processInfo.arguments.contains("-gallery") {
                 Gallery()
+            } else if ProcessInfo.processInfo.arguments.contains("-quotas") {
+                QuotaGallery()
             } else if ProcessInfo.processInfo.arguments.contains("-trend") {
                 NavigationStack { TrendView(title: "Mac mini", key: "host:macmini", names: [("cpu", "CPU"), ("mem", "内存"), ("disk", "磁盘")]) }
             } else {

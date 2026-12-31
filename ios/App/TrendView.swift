@@ -5,6 +5,8 @@ struct TrendView: View {
     let title: String
     let key: String
     let names: [(id: String, label: String)]
+    /// 额度画剩余走势，与卡片一致。
+    var quota = false
 
     @State private var hours = 24
     @State private var loaded: Loaded?
@@ -30,6 +32,7 @@ struct TrendView: View {
                         TrendCard(
                             label: names[index].label,
                             points: loaded.history.series[names[index].id] ?? [],
+                            quota: quota,
                             hours: loaded.hours,
                             end: loaded.end
                         )
@@ -71,10 +74,13 @@ struct TrendView: View {
 private struct TrendCard: View {
     let label: String
     let points: [[Double]]
+    let quota: Bool
     let hours: Int
     let end: Date
 
     @State private var selected: Date?
+
+    private var tint: Color { quota ? .blue : .green }
 
     private struct Sample: Identifiable {
         let date: Date
@@ -94,7 +100,7 @@ private struct TrendCard: View {
                     }
                     Text(percent(active.value))
                         .font(.system(size: 16, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(levelColor(active.value))
+                        .foregroundStyle(levelColor(quota ? 100 - active.value : active.value))
                 }
             }
             if samples.isEmpty {
@@ -120,7 +126,7 @@ private struct TrendCard: View {
                             y: .value("百分比", sample.value),
                             series: .value("段", index)
                         )
-                        .foregroundStyle(.green.opacity(0.12))
+                        .foregroundStyle(tint.opacity(0.12))
                         .interpolationMethod(.linear)
                     }
                 }
@@ -130,20 +136,20 @@ private struct TrendCard: View {
                         y: .value("百分比", sample.value),
                         series: .value("段", index)
                     )
-                    .foregroundStyle(.green)
+                    .foregroundStyle(tint)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                     .interpolationMethod(.linear)
                 }
                 // 单点画不出线段，用圆点表示
                 if segment.count == 1, let only = segment.first {
                     PointMark(x: .value("时间", only.date), y: .value("百分比", only.value))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(tint)
                         .symbolSize(28)
                 }
             }
             if selected != nil, let active {
                 PointMark(x: .value("时间", active.date), y: .value("百分比", active.value))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(tint)
                     .symbolSize(56)
             }
         }
@@ -177,7 +183,7 @@ private struct TrendCard: View {
     private var samples: [Sample] {
         points.compactMap { pair in
             guard pair.count >= 2 else { return nil }
-            return Sample(date: Date(timeIntervalSince1970: pair[0]), value: pair[1])
+            return Sample(date: Date(timeIntervalSince1970: pair[0]), value: quota ? 100 - pair[1] : pair[1])
         }
     }
 

@@ -7,7 +7,9 @@ export const KEEP = 35 * DAY;
 const WINDOWS = { "5h": [5 * HOUR, HOUR], "7d": [7 * DAY, DAY], "30d": [30 * DAY, 3 * DAY] };
 
 export const hostSeries = (id, host) => ["cpu", "mem", "disk"].map((m) => [`host:${id}:${m}`, host[m]]);
-export const quotaSeries = (quotas) => quotas.flatMap((q) => q.windows.map((w) => [`quota:${q.name}:${w.name}`, w.used]));
+/** 同一服务有多个账号时用 id 区分，否则就是名称。 */
+export const quotaKey = (q) => `quota:${q.id ?? q.name}`;
+export const quotaSeries = (quotas) => quotas.flatMap((q) => q.windows.map((w) => [`${quotaKey(q)}:${w.name}`, w.used]));
 
 /** 同一个 5 分钟格子只留第一次上报。 */
 export function recordSamples(db, series, now) {
@@ -39,7 +41,7 @@ export async function withForecast(db, quotas, now) {
   const windows = quotas.flatMap((q) => q.windows.map((w) => [q, w]));
   if (!windows.length) return quotas;
   const first = db.prepare("SELECT at, value FROM samples WHERE series = ?1 AND at >= ?2 ORDER BY at LIMIT 1");
-  const rows = await db.batch(windows.map(([q, w]) => first.bind(`quota:${q.name}:${w.name}`, since(w, now))));
+  const rows = await db.batch(windows.map(([q, w]) => first.bind(`${quotaKey(q)}:${w.name}`, since(w, now))));
   let i = 0;
   return quotas.map((q) => ({ ...q, windows: q.windows.map((w) => ({ ...w, fullAt: fullAt(w, rows[i++].results[0], now) })) }));
 }

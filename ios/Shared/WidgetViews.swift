@@ -52,19 +52,21 @@ struct StatusWidgetView<Refresh: View>: View {
             ForEach(snapshot.hosts.prefix(2)) { host in
                 cell(host.name, value: host.online(in: snapshot) ? host.highest.value : nil)
             }
-            ForEach(snapshot.quotasByPressure(at: entry.date).prefix(4)) { quota in
-                cell(quota.name, value: quota.tightest(at: entry.date).used(at: entry.date))
+            ForEach(snapshot.quotaGroups(at: entry.date).map(\.total).prefix(4)) { quota in
+                let used = quota.tightest(at: entry.date).used(at: entry.date)
+                cell(quota.name, value: 100 - used, used: used)
                     .opacity(snapshot.quotasStale ? 0.4 : 1)
             }
         }
         .opacity(entry.stale ? 0.5 : 1)
     }
 
-    private func cell(_ name: String, value: Double?) -> some View {
+    /// 额度传 used：数字和环是剩余，颜色按已用。
+    private func cell(_ name: String, value: Double?, used: Double? = nil) -> some View {
         VStack(spacing: 2) {
-            LogoRing(name: name, value: value, size: 41)
+            LogoRing(name: name, value: value, size: 41, color: used.map(quotaColor))
             Text(value.map(percent) ?? "离线").font(.system(size: 12, weight: .semibold, design: .rounded))
-                .monospacedDigit().foregroundStyle(value.map(levelColor) ?? .red).lineLimit(1)
+                .monospacedDigit().foregroundStyle((used ?? value).map(levelColor) ?? .red).lineLimit(1)
         }
         .accessibilityElement(children: .combine)
     }
@@ -72,14 +74,14 @@ struct StatusWidgetView<Refresh: View>: View {
     private func medium(_ snapshot: Snapshot) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                ForEach(snapshot.quotasByPressure(at: entry.date).prefix(4)) { quota in
+                ForEach(snapshot.quotaGroups(at: entry.date).map(\.total).prefix(4)) { quota in
                     let window = quota.tightest(at: entry.date)
                     let used = window.used(at: entry.date)
                     VStack(spacing: 3) {
-                        LogoRing(name: quota.name, value: used, size: 54)
+                        LogoRing(name: quota.name, value: 100 - used, size: 54, color: quotaColor(used: used))
                         HStack(spacing: 4) {
                             Text(window.name).font(.system(size: 11)).foregroundStyle(.secondary)
-                            Text(percent(used)).font(.system(size: 14, weight: .semibold, design: .rounded))
+                            Text(percent(100 - used)).font(.system(size: 14, weight: .semibold, design: .rounded))
                                 .foregroundStyle(levelColor(used))
                         }
                         .monospacedDigit().lineLimit(1)
@@ -130,9 +132,10 @@ struct StatusWidgetView<Refresh: View>: View {
                 ForEach(snapshot.hosts) { HostBlock(host: $0, snapshot: snapshot, size: 15) }
             }
             Spacer(minLength: 10)
-            ForEach(snapshot.quotasByPressure(at: entry.date).prefix(5)) { quota in
+            ForEach(snapshot.quotaGroups(at: entry.date).map(\.total).prefix(5)) { quota in
+                let used = quota.tightest(at: entry.date).used(at: entry.date)
                 HStack(spacing: 12) {
-                    LogoRing(name: quota.name, value: quota.tightest(at: entry.date).used(at: entry.date), size: 40)
+                    LogoRing(name: quota.name, value: 100 - used, size: 40, color: quotaColor(used: used))
                     VStack(spacing: 3) {
                         ForEach(quota.windows) { WindowRow(window: $0, date: entry.date) }
                         if let window = quota.running(at: entry.date) {
@@ -162,14 +165,14 @@ struct StatusWidgetView<Refresh: View>: View {
                     }
                 }
             }
-            let quotas = Array(snapshot.quotasByPressure(at: entry.date).prefix(4))
+            let quotas = Array(snapshot.quotaGroups(at: entry.date).map(\.total).prefix(4))
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 2) {
                 ForEach(Array(stride(from: 0, to: quotas.count, by: 2)), id: \.self) { start in
                     GridRow {
                         ForEach(quotas[start..<min(start + 2, quotas.count)]) { quota in
                             HStack(spacing: 4) {
                                 Logo(name: quota.name, size: 15, mono: true)
-                                Text(percent(quota.tightest(at: entry.date).used(at: entry.date))).monospacedDigit()
+                                Text(percent(quota.tightest(at: entry.date).left(at: entry.date))).monospacedDigit()
                             }
                         }
                     }
@@ -182,12 +185,12 @@ struct StatusWidgetView<Refresh: View>: View {
     }
 
     @ViewBuilder private func circular(_ snapshot: Snapshot) -> some View {
-        if let quota = snapshot.quotasByPressure(at: entry.date).first {
-            let used = quota.tightest(at: entry.date).used(at: entry.date)
-            Gauge(value: min(used, 100), in: 0...100) {
+        if let quota = snapshot.quotaGroups(at: entry.date).map(\.total).first {
+            let left = quota.tightest(at: entry.date).left(at: entry.date)
+            Gauge(value: left, in: 0...100) {
                 Logo(name: quota.name, size: 13, mono: true)
             } currentValueLabel: {
-                Text("\(Int(used.rounded()))")
+                Text("\(Int(left.rounded()))")
             }
             .gaugeStyle(.accessoryCircular)
             .opacity(entry.stale ? 0.5 : 1)

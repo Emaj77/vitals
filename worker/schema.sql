@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS reports (
   at INTEGER NOT NULL
 );
 
--- 每 5 分钟一个点，留 35 天。series：host:<id>:cpu、quota:<名称>:<窗口>
+-- 每 5 分钟一个点，留 35 天。series：host:<id>:cpu、quota:<名称或账号 id>:<窗口>
 CREATE TABLE IF NOT EXISTS samples (
   series TEXT NOT NULL,
   at INTEGER NOT NULL,

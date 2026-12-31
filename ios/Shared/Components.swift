@@ -13,6 +13,12 @@ func barColor(_ value: Double) -> Color {
     return level == .primary ? .green : level
 }
 
+/// 额度画的是剩余，平时蓝色，快用完时变色。
+func quotaColor(used: Double) -> Color {
+    let level = levelColor(used)
+    return level == .primary ? .blue : level
+}
+
 func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
 
 func clock(_ date: Date) -> String {
@@ -29,13 +35,24 @@ func moment(_ date: Date, from now: Date) -> String {
 struct Bar: View {
     let value: Double
     var height: CGFloat = 4
+    var color: Color?
+    /// 竖线标在这个百分比处。
+    var mark: Double?
 
     var body: some View {
         Capsule().fill(.primary.opacity(0.1))
             .overlay {
                 GeometryReader { geo in
-                    Capsule().fill(barColor(value).gradient).widgetAccentable()
+                    Capsule().fill((color ?? barColor(value)).gradient).widgetAccentable()
                         .frame(width: value <= 0 ? 0 : max(height, geo.size.width * min(value, 100) / 100))
+                }
+            }
+            .overlay {
+                if let mark {
+                    GeometryReader { geo in
+                        Capsule().fill(.primary.opacity(0.6)).frame(width: 1.5, height: height * 2.2)
+                            .position(x: geo.size.width * mark / 100, y: geo.size.height / 2)
+                    }
                 }
             }
             .frame(height: height)
@@ -109,7 +126,7 @@ struct HostLogo: View {
     }
 }
 
-/// 一个额度窗口：窗口名、进度、已用、重置时间。
+/// 小组件里的一个额度窗口：窗口名、进度、剩余、重置时间。
 struct WindowRow: View {
     let window: Quota.Window
     let date: Date
@@ -119,8 +136,8 @@ struct WindowRow: View {
         let used = window.used(at: date)
         HStack(spacing: size * 0.6) {
             Text(window.name).foregroundStyle(.secondary).frame(width: size * 2.2, alignment: .leading)
-            Bar(value: used, height: size / 3)
-            Text(percent(used)).fontWeight(.semibold).foregroundStyle(levelColor(used)).frame(width: size * 3, alignment: .trailing)
+            Bar(value: 100 - used, height: size / 3, color: quotaColor(used: used))
+            Text(percent(window.left(at: date))).fontWeight(.semibold).foregroundStyle(levelColor(used)).frame(width: size * 3, alignment: .trailing)
             Text(window.resetsAt.flatMap { $0 > date ? moment($0, from: date) : nil } ?? "")
                 .foregroundStyle(.secondary).frame(width: size * 3.1, alignment: .trailing)
         }
@@ -135,7 +152,7 @@ struct RunsOut: View {
     let date: Date
 
     var body: some View {
-        Text("\(window.name) 预计 \(moment(window.fullAt!, from: date)) 用完")
+        Text("\(window.label)预计 \(moment(window.fullAt!, from: date)) 用完")
             .monospacedDigit().foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
     }
 }

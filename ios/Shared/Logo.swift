@@ -91,6 +91,7 @@ struct LogoRing: View {
     let name: String
     let value: Double?
     let size: CGFloat
+    var color: Color?
 
     var body: some View {
         let width = size * 0.095
@@ -98,7 +99,7 @@ struct LogoRing: View {
             Circle().stroke(value == nil ? AnyShapeStyle(.red) : AnyShapeStyle(.primary.opacity(0.1)), lineWidth: width)
             if let value, value > 0 {
                 Circle().trim(from: 0, to: min(value, 100) / 100)
-                    .stroke(barColor(value).gradient, style: .init(lineWidth: width, lineCap: .round))
+                    .stroke((color ?? barColor(value)).gradient, style: .init(lineWidth: width, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .widgetAccentable()
             }

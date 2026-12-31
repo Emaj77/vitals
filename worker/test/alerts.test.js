@@ -470,3 +470,11 @@ test("pruneRenewKeys：删除 date < today 的续费 key，保留其余且不改
   assert.deepEqual(out["renew:s2:2027-01-03"], state["renew:s2:2027-01-03"]);
   assert.deepEqual(state, snapshot);
 });
+
+test("同一服务的多个账号各自告警，不会每分钟重复", () => {
+  const account = (id, used) => ({ id: `OC#${id}`, name: "OC", account: id, windows: [{ name: "30d", used, resetsAt: null }] });
+  const conds = conditions(status({ quotas: [account("a", 100), account("b", 0)] }));
+  const first = evaluate(conds, {}, NOW);
+  assert.deepEqual(first.notify.map((n) => n.title), ["OC（a） 30d 已用 100%"]);
+  assert.equal(evaluate(conds, first.state, NOW + 60).notify.length, 0);
+});

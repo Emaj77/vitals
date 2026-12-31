@@ -1,6 +1,6 @@
 import { conditions, evaluate, pruneRenewKeys } from "./alerts.js";
 import { billsReady, fetchBills } from "./bills.js";
-import { KEEP, history, hostSeries, quotaSeries, recordSamples, withForecast } from "./history.js";
+import { KEEP, history, hostSeries, quotaKey, quotaSeries, recordSamples, withForecast } from "./history.js";
 import { pushAll, pushReady } from "./push.js";
 
 // 每台主机一把写入 token（AGENT_TOKENS: {"token": "主机 id"}），手机只有 READ_TOKEN。
@@ -74,14 +74,14 @@ async function current(env) {
   };
 }
 
-/** key 是 host:<id> 或 quota:<名称>。 */
+/** key 是 host:<id> 或 quota:<名称或账号 id>。 */
 async function trend(env, params) {
   const key = params.get("key") ?? "";
   const hours = params.get("hours") === "168" ? 168 : 24;
   const now = await current(env);
   const names = key.startsWith("host:")
     ? now.hosts.some((h) => `host:${h.id}` === key) && ["cpu", "mem", "disk"]
-    : now.quotas.find((q) => `quota:${q.name}` === key)?.windows.map((w) => w.name);
+    : now.quotas.find((q) => quotaKey(q) === key)?.windows.map((w) => w.name);
   if (!names) return json({ error: "not found" }, 404);
   return json({ series: await history(env.DB, names, key, hours, now.now) });
 }

@@ -50,30 +50,9 @@ private struct StatusView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    ForEach(snapshot.quotasByPressure(at: .now)) { quota in
-                        NavigationLink {
-                            TrendView(title: quota.name, key: "quota:\(quota.name)", names: quota.windows.map { ($0.name, $0.name) })
-                        } label: {
-                        HStack(spacing: 18) {
-                            LogoRing(name: quota.name, value: quota.tightest(at: .now).used(at: .now), size: 68)
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text(quota.name).font(.system(size: 18, weight: .semibold)).lineLimit(1)
-                                    if let bills, let sub = bills.sub(forQuota: quota) {
-                                        let today = Calendar.current.startOfDay(for: .now)
-                                        let price = money(sub.price, sub.currency)
-                                        Text(sub.next.map { $0 >= today ? "\(price) · \(relativeDate($0, from: today))" : price } ?? price)
-                                            .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                }
-                                ForEach(quota.windows) { WindowRow(window: $0, date: .now, size: 14) }
-                                if let window = quota.running(at: .now) { RunsOut(window: window, date: .now).font(.system(size: 14)) }
-                            }
-                        }
-                        .opacity(snapshot.quotasStale ? 0.4 : 1)
-                        .card()
-                        }
-                        .buttonStyle(.plain)
+                    ForEach(snapshot.quotaGroups(at: .now)) { group in
+                        QuotaCard(group: group, bill: bills?.sub(forQuota: group.total))
+                            .opacity(snapshot.quotasStale ? 0.4 : 1)
                     }
                     if !failed {
                         Text(moment(snapshot.now, from: .now))

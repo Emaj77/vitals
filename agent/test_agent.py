@@ -38,6 +38,24 @@ class AgentTest(unittest.TestCase):
             {"name": "WB", "windows": [{"name": "积分", "used": 6, "resetsAt": None}]},
         ])
 
+    def test_same_service_accounts_stay_apart(self):
+        def account(user, pin, used):
+            return {"provider": "oc", "name": "OC", "user": user, "pin": pin, "windows": [{"name": "Month", "used": used}]}
+        data = [account("someone@example.com", "oc/1", 100), account("gmail", "oc/2", 0)]
+        one, two = a.slim_quotas(data)
+        self.assertEqual([one["account"], two["account"]], ["s…@example.com", "gmail"])
+        self.assertNotEqual(one["id"], two["id"])
+        self.assertNotIn("someone", str(one))
+        # 另一个账号暂时读不到时标识不变
+        data[0]["windows"] = None
+        self.assertEqual(a.slim_quotas(data), [two])
+
+    def test_counted_window_keeps_amounts(self):
+        out = a.slim_quotas([{"provider": "wb", "name": "WB", "plan": "Free", "windows": [
+            {"name": "Total credits", "used": 2, "amount": 48.359, "limit": 2360}]}])
+        self.assertEqual(out, [{"name": "WB", "plan": "Free", "windows": [
+            {"name": "积分", "used": 2, "resetsAt": None, "amount": 48.36, "limit": 2360}]}])
+
     def test_top_uses_last_sample(self):
         self.assertAlmostEqual(a.parse_top_cpu("CPU usage: 1% user, 1% sys, 98.0% idle\nCPU usage: 9% user, 1% sys, 90.0% idle"), 10)
 

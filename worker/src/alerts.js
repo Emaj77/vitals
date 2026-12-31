@@ -1,5 +1,7 @@
 // 告警条件与状态机，纯函数：不读写外部状态，时间统一用 epoch 秒。
 
+import { quotaKey } from "./history.js";
+
 const OFFLINE_AFTER = 300;
 const QUOTA_STALE_AFTER = 300;
 const NEAR_FROM = 87; // 87–90 属于阈值附近抖动区
@@ -110,20 +112,21 @@ export function conditions(status) {
   if (isNum(quotasAt) && now - quotasAt < QUOTA_STALE_AFTER) {
     for (const quota of Array.isArray(status?.quotas) ? status.quotas : []) {
       if (!quota || typeof quota.name !== "string" || !Array.isArray(quota.windows)) continue;
+      const title = quota.account ? `${quota.name}（${quota.account}）` : quota.name;
       for (const win of quota.windows) {
         if (!win || typeof win.name !== "string" || !isNum(win.used)) continue;
         const used = win.resetsAt != null && win.resetsAt <= now ? 0 : win.used;
         const pct = Math.round(used);
         const level = pct >= QUOTA_CRIT ? 2 : pct >= QUOTA_WARN ? 1 : 0;
-        const key = `quota:${quota.name}:${win.name}`;
+        const key = `${quotaKey(quota)}:${win.name}`;
         out.push(
           item(
             key,
             level,
             0,
-            `${quota.name} ${win.name} 已用 ${pct}%`,
+            `${title} ${win.name} 已用 ${pct}%`,
             "",
-            `${quota.name} ${win.name} 已重置`,
+            `${title} ${win.name} 已重置`,
           ),
         );
       }

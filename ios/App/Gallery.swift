@@ -38,6 +38,26 @@ struct Gallery: View {
     }
 }
 
+/// 只看额度卡片：启动参数 -quotas，加 -offline 用示例数据。
+struct QuotaGallery: View {
+    @State private var snapshot: Snapshot?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    ForEach(snapshot?.quotaGroups(at: .now) ?? []) { QuotaCard(group: $0, bill: nil) }
+                }
+                .padding(16)
+            }
+            .background(Color(.systemGroupedBackground))
+        }
+        .task {
+            snapshot = ProcessInfo.processInfo.arguments.contains("-offline") ? .sample() : try? await API.fetch()
+        }
+    }
+}
+
 /// 账本小组件预览：启动参数 -billsgallery。
 struct BillsGallery: View {
     private let bills = Bills.sample()

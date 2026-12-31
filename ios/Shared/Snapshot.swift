@@ -9,9 +9,11 @@ struct Snapshot: Codable, Sendable {
     /// 额度由 Mac mini 上报，它掉线后额度就是旧的。
     var quotasStale: Bool { quotasAt.map { now.timeIntervalSince($0) > Host.offlineAfter } ?? true }
 
-    /// 最接近用满的排前面。
-    func quotasByPressure(at date: Date) -> [Quota] {
-        quotas.sorted { $0.tightest(at: date).used(at: date) > $1.tightest(at: date).used(at: date) }
+    /// 同一服务的账号归到一组，最接近用满的组排前面。
+    func quotaGroups(at date: Date) -> [QuotaGroup] {
+        Dictionary(grouping: quotas, by: \.name)
+            .map { QuotaGroup(name: $0.key, accounts: $0.value, total: .total(of: $0.value, at: date)) }
+            .sorted { ($1.total.tightest(at: date).used(at: date), $0.name) < ($0.total.tightest(at: date).used(at: date), $1.name) }
     }
 }
 
@@ -47,10 +49,46 @@ struct Metric: Sendable, Identifiable {
     var id: String { name }
 }
 
+struct QuotaGroup: Sendable, Identifiable {
+    let name: String
+    let accounts: [Quota]
+    /// 各账号合在一起还剩多少；只有一个账号时就是它自己。
+    let total: Quota
+    var id: String { name }
+}
+
 struct Quota: Codable, Sendable, Identifiable {
     let name: String
     var windows: [Window]
-    var id: String { name }
+    var plan: String?
+    /// 同一服务有多个账号时才有。
+    var account: String?
+    var key: String?
+    var id: String { key ?? name }
+
+    enum CodingKeys: String, CodingKey {
+        case name, windows, plan, account, key = "id"
+    }
+
+    /// 与 Magpie 概览同口径：同档套餐取平均。套餐不同没法平均，用余量最多的账号代表。
+    static func total(of accounts: [Quota], at date: Date) -> Quota {
+        guard accounts.count > 1 else { return accounts[0] }
+        let roomiest = accounts.min { $0.tightest(at: date).used(at: date) < $1.tightest(at: date).used(at: date) }!
+        guard Set(accounts.map(\.plan)).count == 1 else { return roomiest }
+        let windows = roomiest.windows.compactMap { window -> Window? in
+            let used = accounts.compactMap { $0.spendable(window.name, at: date) }
+            guard used.count > 1 else { return nil }
+            return Window(name: window.name, used: used.reduce(0, +) / Double(used.count), resetsAt: nil)
+        }
+        return windows.isEmpty ? roomiest : Quota(name: roomiest.name, windows: windows, plan: roomiest.plan)
+    }
+
+    /// 某窗口的已用比例；被更晚重置且已用满的窗口卡住时，剩下的也用不了，按用满算。
+    private func spendable(_ name: String, at date: Date) -> Double? {
+        guard let window = windows.first(where: { $0.name == name }) else { return nil }
+        let held = windows.contains { $0.used(at: date) >= 100 && ($0.resetsAt ?? .distantFuture) > (window.resetsAt ?? .distantPast) }
+        return held ? 100 : window.used(at: date)
+    }
 
     struct Window: Codable, Sendable, Identifiable {
         let name: String
@@ -58,7 +96,26 @@ struct Quota: Codable, Sendable, Identifiable {
         let resetsAt: Date?
         /// 按近期速度，重置前会用完的时间。
         var fullAt: Date?
+        /// 按数量计的额度（积分）才有。
+        var amount: Double?
+        var limit: Double?
         var id: String { name }
+
+        var label: String { ["5h": "5 小时", "7d": "7 天", "30d": "本月"][name] ?? name }
+
+        func left(at date: Date) -> Double { max(0, 100 - used(at: date)) }
+
+        /// 匀速使用时此刻应剩的比例。月度按自然月往前推，和 Magpie 一致。
+        func evenLeft(at date: Date) -> Double? {
+            guard let resetsAt, resetsAt > date else { return nil }
+            let start = switch name {
+            case "5h": resetsAt.addingTimeInterval(-5 * 3600)
+            case "7d": resetsAt.addingTimeInterval(-7 * 86400)
+            default: Calendar.current.date(byAdding: .month, value: -1, to: resetsAt)!
+            }
+            guard start <= date else { return nil }
+            return 100 * resetsAt.timeIntervalSince(date) / resetsAt.timeIntervalSince(start)
+        }
 
         /// 过了重置时间还没拿到新数据时，按已重置算。
         func used(at date: Date) -> Double {
@@ -68,7 +125,9 @@ struct Quota: Codable, Sendable, Identifiable {
 
     /// 最早会用完的窗口。
     func running(at date: Date) -> Window? {
-        windows.filter { $0.fullAt.map { $0 > date } ?? false && $0.resetsAt.map { $0 > date } ?? true }.min { $0.fullAt! < $1.fullAt! }
+        // 已有窗口用完时，别的窗口不会再涨
+        guard tightest(at: date).used(at: date) < 100 else { return nil }
+        return windows.filter { $0.fullAt.map { $0 > date } ?? false && $0.resetsAt.map { $0 > date } ?? true }.min { $0.fullAt! < $1.fullAt! }
     }
 
     func tightest(at date: Date) -> Window {
@@ -149,6 +208,9 @@ extension Snapshot {
         }
         var opencode = q("OpenCode Go", [("5h", 4, 4), ("7d", 55, 110), ("30d", 83, 370)])
         opencode.windows[2].fullAt = now.addingTimeInterval(190 * 3600)
+        (opencode.key, opencode.account) = ("OpenCode Go#1", "work")
+        var empty = q("OpenCode Go", [("5h", 62, 3), ("7d", 87, 80), ("30d", 100, 350)])
+        (empty.key, empty.account) = ("OpenCode Go#2", "home")
         return Snapshot(
             now: now,
             hosts: [
@@ -158,7 +220,7 @@ extension Snapshot {
             quotas: [
                 q("Claude", [("5h", 34, 3), ("7d", 72, 30)]),
                 q("ChatGPT", [("5h", 96, 1), ("7d", 32, 150)]),
-                opencode,
+                empty, opencode,
                 q("WorkBuddy", [("积分", 6, 28)]),
             ],
             quotasAt: now

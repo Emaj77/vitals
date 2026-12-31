@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """每分钟上报本机状态；设置 VITALS_QUOTAS_URL 时附带 Magpie 的订阅额度。只用标准库。"""
+import hashlib
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
@@ -89,18 +91,45 @@ def epoch(iso):
     return int(datetime.fromisoformat(re.sub(r"\.\d+", "", iso).replace("Z", "+00:00")).timestamp())
 
 
+def quota_name(item):
+    return item["name"].split(" · ")[0].replace("Claude Code", "Claude")
+
+
+def mask(user):
+    """邮箱只留首字母和域名，够区分账号就行。"""
+    return re.sub(r"^(.)[^@]*(@.+)$", r"\1…\2", user)
+
+
+def slim_window(w):
+    out = {"name": WINDOW_NAMES.get(w["name"], w["name"]), "used": round(w["used"], 1), "resetsAt": epoch(w.get("resetsAt"))}
+    if w.get("limit"):
+        out.update(amount=round(w.get("amount") or 0, 2), limit=w["limit"])
+    return out
+
+
 def slim_quotas(data):
-    """只留展示要用的字段，不带账号、邮箱和花费。"""
+    """只留展示要用的字段，不带邮箱和花费。同一服务有多个账号时才带 id 和打码的账号名。"""
     out = []
+    data = [item for item in data if "~keys" not in item["provider"]]
+    counts = Counter(map(quota_name, data))
     for item in data:
         windows = [
-            {"name": WINDOW_NAMES.get(w["name"], w["name"]), "used": round(w["used"], 1), "resetsAt": epoch(w.get("resetsAt"))}
+            slim_window(w)
             for w in item.get("windows") or []
             if w.get("used") is not None and (not w.get("aside") or w["name"] == "Total credits")
         ]
-        if "~keys" in item["provider"] or not windows:
+        if not windows:
             continue
-        out.append({"name": item["name"].split(" · ")[0].replace("Claude Code", "Claude"), "windows": windows})
+        name = quota_name(item)
+        quota = {"name": name, "windows": windows}
+        if item.get("plan"):
+            quota["plan"] = item["plan"]
+        if counts[name] > 1:
+            user = item.get("user") or ""
+            key = item["provider"] + "/" + (item.get("pin") or user)
+            quota["id"] = name + "#" + hashlib.sha256(key.encode()).hexdigest()[:8]
+            quota["account"] = mask(user)
+        out.append(quota)
     return out
 
 
