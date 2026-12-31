@@ -202,24 +202,6 @@ func relativeDate(_ date: Date, from today: Date) -> String {
     }
 }
 
-/// 账本进度条固定绿色，不像额度那样到 80%/95% 变橙变红。
-struct BillsBar: View {
-    let value: Double
-    var height: CGFloat = 4
-
-    var body: some View {
-        Capsule().fill(.primary.opacity(0.1))
-            .overlay {
-                GeometryReader { geo in
-                    Capsule().fill(.green.gradient).widgetAccentable()
-                        .frame(width: value <= 0 ? 0 : max(height, geo.size.width * min(value, 100) / 100))
-                }
-            }
-            .frame(height: height)
-            .accessibilityHidden(true)
-    }
-}
-
 extension Bills {
     /// 预览数据，金额和日期都是编的。
     static func sample(now: Date = .now) -> Bills {

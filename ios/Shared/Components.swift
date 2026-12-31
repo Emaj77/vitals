@@ -22,17 +22,21 @@ func quotaColor(used: Double) -> Color {
 func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
 
 func clock(_ date: Date) -> String {
-    date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "en_GB")))
+    let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+    return String(format: "%02d:%02d", c.hour!, c.minute!)
 }
 
 /// 24 小时内写时刻，更远写日期。
 func moment(_ date: Date, from now: Date) -> String {
-    if abs(date.timeIntervalSince(now)) < 86400 { return clock(date) }
+    abs(date.timeIntervalSince(now)) < 86400 ? clock(date) : monthDay(date)
+}
+
+func monthDay(_ date: Date) -> String {
     let c = Calendar.current.dateComponents([.month, .day], from: date)
     return "\(c.month!)/\(c.day!)"
 }
 
-/// 进度条，可带匀速刻度。
+/// 进度条，可带匀速刻度。直接画形状，不额外测量布局。
 struct Bar: View {
     let value: Double
     var height: CGFloat = 4
@@ -42,22 +46,27 @@ struct Bar: View {
 
     var body: some View {
         Capsule().fill(.primary.opacity(0.1))
-            .overlay {
-                GeometryReader { geo in
-                    Capsule().fill((color ?? barColor(value)).gradient).widgetAccentable()
-                        .frame(width: value <= 0 ? 0 : max(height, geo.size.width * min(value, 100) / 100))
-                }
-            }
-            .overlay {
-                if let mark {
-                    GeometryReader { geo in
-                        Capsule().fill(.primary.opacity(0.6)).frame(width: 1.5, height: height * 2.2)
-                            .position(x: geo.size.width * mark / 100, y: geo.size.height / 2)
-                    }
-                }
-            }
+            .overlay { Fill(part: min(max(value, 0), 100) / 100).fill(color ?? barColor(value)).widgetAccentable() }
+            .overlay { if let mark { Tick(part: mark / 100).fill(.primary.opacity(0.6)) } }
             .frame(height: height)
             .accessibilityHidden(true)
+    }
+
+    private struct Fill: Shape {
+        let part: Double
+
+        func path(in rect: CGRect) -> Path {
+            guard part > 0 else { return Path() }
+            return Path(roundedRect: CGRect(x: 0, y: 0, width: max(rect.height, rect.width * part), height: rect.height), cornerRadius: rect.height / 2)
+        }
+    }
+
+    private struct Tick: Shape {
+        let part: Double
+
+        func path(in rect: CGRect) -> Path {
+            Path(CGRect(x: rect.width * part - 0.75, y: -rect.height * 0.6, width: 1.5, height: rect.height * 2.2))
+        }
     }
 }
 
@@ -66,13 +75,12 @@ struct HostBlock: View {
     let host: Host
     let snapshot: Snapshot
     var size: CGFloat = 15
-    var confirmed = true
 
     var body: some View {
         let online = host.online(in: snapshot)
         VStack(alignment: .leading, spacing: size * 0.65) {
             HStack(spacing: size * 0.5) {
-                HostLogo(host: host, snapshot: snapshot, size: size * 1.75, confirmed: confirmed)
+                HostLogo(host: host, snapshot: snapshot, size: size * 1.75)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(host.name).font(.system(size: size * 0.9, weight: .semibold))
                     if !online {
@@ -105,8 +113,6 @@ struct HostLogo: View {
     let host: Host
     let snapshot: Snapshot
     let size: CGFloat
-    /// 还没拿到新数据时状态点用灰色，不冒充现状。
-    var confirmed = true
 
     var body: some View {
         let online = host.online(in: snapshot)
@@ -120,9 +126,9 @@ struct HostLogo: View {
                 .compositingGroup()
             }
             .overlay(alignment: .bottomTrailing) {
-                Circle().fill(!confirmed ? .gray : !online ? .red : host.servicesOK ? .green : .orange).frame(width: dot, height: dot)
+                Circle().fill(!online ? .red : host.servicesOK ? .green : .orange).frame(width: dot, height: dot)
                     .offset(x: dot * 0.1, y: dot * 0.1)
-                    .accessibilityLabel(!confirmed ? "更新中" : !online ? "离线" : host.servicesOK ? "在线" : "有服务挂了")
+                    .accessibilityLabel(!online ? "离线" : host.servicesOK ? "在线" : "有服务挂了")
             }
     }
 }

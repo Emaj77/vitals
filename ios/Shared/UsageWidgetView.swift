@@ -10,13 +10,13 @@ struct UsageWidgetView: View {
             if family == .systemSmall {
                 VStack(alignment: .leading, spacing: 8) {
                     figure(today)
-                    UsageBars(points: today.points, selected: .constant(nil))
+                    UsageBars(points: today.points)
                 }
             } else {
                 HStack(spacing: 18) {
                     VStack(alignment: .leading, spacing: 8) {
                         figure(today)
-                        UsageBars(points: today.points, selected: .constant(nil))
+                        UsageBars(points: today.points)
                     }
                     VStack(alignment: .leading, spacing: 9) {
                         ForEach(today.models.prefix(4)) { row in

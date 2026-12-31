@@ -1,188 +1,120 @@
 import SwiftUI
 
+enum Route: Hashable {
+    case host(String), quota(String)
+}
+
 struct OverviewView: View {
     @Environment(Store.self) private var store
-    @Namespace private var zoom
     #if DEBUG
-    @State private var path = UserDefaults.standard.string(forKey: "host").map { [$0] } ?? []
+    @State private var path = UserDefaults.standard.string(forKey: "host").map { [Route.host($0)] } ?? []
     #else
-    @State private var path: [String] = []
+    @State private var path: [Route] = []
     #endif
 
     var body: some View {
-        let issues = store.snapshot?.issues(at: .now) ?? []
-        let level = issues.first?.level
         NavigationStack(path: $path) {
-            PageScroll(aurora: Aurora(level: level)) { snapshot in
-                Hero(issues: issues, snapshot: snapshot, confirmed: store.confirmed)
-                HStack(alignment: .top, spacing: 12) {
+            Page { snapshot in
+                HStack(alignment: .firstTextBaseline) {
+                    Text(store.issues.isEmpty ? "一切正常" : "\(store.issues.count) 项要留意").font(.largeTitle.bold())
+                    Spacer()
+                    Text(moment(snapshot.now, from: .now)).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                }
+                .padding(.top, 8)
+                if !store.issues.isEmpty {
+                    Block { ForEach(store.issues) { IssueRow(issue: $0) } }
+                }
+                Block {
                     ForEach(snapshot.hosts) { host in
-                        NavigationLink(value: host.id) {
-                            HostCard(host: host, snapshot: snapshot, confirmed: store.confirmed)
-                        }
-                        .buttonStyle(Press())
-                        .matchedTransitionSource(id: host.id, in: zoom)
+                        LinkRow(route: .host(host.id)) { HostRow(host: host, online: host.online(in: snapshot), confirmed: store.confirmed) }
                     }
                 }
-                Services(snapshot: snapshot, confirmed: store.confirmed)
                 if let usage = snapshot.usage {
-                    Button { store.page = .usage } label: { TodayCard(period: usage.today) }.buttonStyle(Press())
+                    Block { Button { store.page = .usage } label: { TodayRow(period: usage.today) }.buttonStyle(.plain) }
                 }
-                ForEach(snapshot.quotaGroups(at: .now)) { group in
-                    QuotaCard(group: group, bill: snapshot.bills?.sub(forQuota: group.total))
-                        .opacity(snapshot.quotasStale ? 0.4 : 1)
+                ForEach(store.groups) { QuotaBlock(group: $0, bill: snapshot.bills?.sub(forQuota: $0.total), stale: snapshot.quotasStale) }
+                Block {
+                    ForEach(store.services) { ServiceRow(service: $0, confirmed: store.confirmed) }
                 }
             }
-            .toolbarVisibility(.hidden, for: .navigationBar)
-            .navigationDestination(for: String.self) { id in
-                HostDetailView(id: id).navigationTransition(.zoom(sourceID: id, in: zoom))
+            // 系统大标题折叠一次要 10 毫秒左右，标题直接放在页面里
+            .navigationTitle("概览").toolbarVisibility(.hidden, for: .navigationBar)
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .host(let id): HostDetailView(id: id)
+                case .quota(let id): QuotaDetailView(id: id)
+                }
             }
         }
     }
 }
 
-/// 按下时轻微缩小。
-struct Press: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.scaleEffect(configuration.isPressed ? 0.97 : 1).animation(.snappy(duration: 0.2), value: configuration.isPressed)
-    }
-}
-
-private struct Hero: View {
-    let issues: [Issue]
-    let snapshot: Snapshot
-    let confirmed: Bool
+private struct IssueRow: View {
+    let issue: Issue
 
     var body: some View {
-        let level = issues.first?.level
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(issues.isEmpty ? "一切正常" : "\(issues.count) 项要留意")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .contentTransition(.numericText())
-                Spacer()
-                Text(moment(snapshot.now, from: .now)).font(.system(size: 14, weight: .medium)).monospacedDigit()
-                    .foregroundStyle(confirmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
-            }
-            Pulse(color: level.color, flat: snapshot.hosts.allSatisfy { !$0.online(in: snapshot) }).frame(height: 74).padding(.horizontal, -16)
-            ForEach(issues.prefix(4)) { issue in
-                HStack(spacing: 10) {
-                    Circle().fill(Optional(issue.level).color).frame(width: 8, height: 8)
-                    Text(issue.title).font(.system(size: 15, weight: .semibold))
-                    Spacer(minLength: 8)
-                    Text(issue.detail).font(.system(size: 14)).monospacedDigit().foregroundStyle(.secondary)
-                }
-                .lineLimit(1)
-                .accessibilityElement(children: .combine)
-            }
+        LabeledContent {
+            Text(issue.detail).monospacedDigit()
+        } label: {
+            Label(issue.title, systemImage: issue.level == .bad ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                .labelStyle(.titleAndIcon).symbolRenderingMode(.multicolor)
         }
-        .padding(.top, 12).padding(.bottom, 6)
     }
 }
 
-private struct HostCard: View {
+private struct HostRow: View {
     let host: Host
-    let snapshot: Snapshot
+    let online: Bool
     let confirmed: Bool
 
     var body: some View {
-        let online = host.online(in: snapshot)
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                HostLogo(host: host, snapshot: snapshot, size: 28, confirmed: confirmed)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(host.name).font(.system(size: 16, weight: .semibold))
-                    if !online {
-                        Text("离线 \(moment(host.at, from: snapshot.now))").font(.system(size: 12)).monospacedDigit().foregroundStyle(.red)
-                    }
-                }
-                .lineLimit(1)
-            }
-            .frame(height: 32)
-            Rings(host: host, size: 116, dim: !online).frame(maxWidth: .infinity)
-            HStack(spacing: 0) {
-                ForEach(host.metrics) { metric in
-                    VStack(spacing: 2) {
-                        Rolling(text: percent(metric.value)).font(.system(size: 16, weight: .bold, design: .rounded))
-                            .foregroundStyle(levelColor(metric.value))
-                        HStack(spacing: 3) {
-                            Circle().fill(Tone.metric(metric.name, metric.value)).frame(width: 5, height: 5)
-                            Text(metric.name).font(.system(size: 11)).foregroundStyle(.secondary)
-                        }
-                    }
-                    .lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                StatusLogo(name: host.name, size: 30, color: !confirmed ? .gray : !online ? .red : host.servicesOK ? .green : .orange)
+                Text(host.name).font(.headline).foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                if !online {
+                    Text("离线 \(moment(host.at, from: .now))").foregroundStyle(.red)
+                } else if let net = host.net, net.count == 2 {
+                    Text("\(Image(systemName: "arrow.down")) \(rate(net[0]))")
+                    Text("\(Image(systemName: "arrow.up")) \(rate(net[1]))")
                 }
             }
-            .opacity(online ? 1 : 0.35)
-            Sparkline(values: snapshot.sparks?["host:\(host.id):cpu"] ?? [], color: Tone.cpu).frame(height: 30).opacity(online ? 1 : 0.35)
-            if let net = host.net, net.count == 2 {
-                VStack(alignment: .leading, spacing: 4) {
-                    speed("arrow.down", net[0], Tone.down)
-                    speed("arrow.up", net[1], Tone.up)
-                }
-                .opacity(online ? 1 : 0.35)
-            }
+            .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            HostGauges(host: host, online: online)
         }
-        .card(padding: 14)
-    }
-
-    private func speed(_ icon: String, _ value: Double, _ color: Color) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon).font(.system(size: 10, weight: .bold)).foregroundStyle(color)
-            Rolling(text: rate(value)).font(.system(size: 13, weight: .medium, design: .rounded))
-        }
-        .lineLimit(1)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(icon == "arrow.down" ? "下载" : "上传").accessibilityValue(rate(value))
     }
 }
 
-private struct TodayCard: View {
+private struct TodayRow: View {
     let period: Usage.Period
 
     var body: some View {
-        HStack(alignment: .center, spacing: 18) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("今日 AI 用量").font(.system(size: 13)).foregroundStyle(.secondary)
-                Rolling(text: dollars(period.cost)).font(.system(size: 28, weight: .bold, design: .rounded))
-                Rolling(text: "\(compact(period.calls)) 次").font(.system(size: 13)).foregroundStyle(.secondary)
+        HStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("今日 AI 用量").font(.subheadline).foregroundStyle(.secondary)
+                Text(dollars(period.cost)).font(.title2.bold())
+                Text("\(compact(period.calls)) 次").font(.footnote).foregroundStyle(.secondary)
             }
-            .lineLimit(1)
-            UsageBars(points: period.points, selected: .constant(nil)).frame(height: 62)
+            .monospacedDigit().lineLimit(1)
+            UsageBars(points: period.points).frame(height: 54)
         }
-        .card()
     }
 }
 
-private struct Services: View {
-    let snapshot: Snapshot
+private struct ServiceRow: View {
+    let service: ServiceStatus
     let confirmed: Bool
 
     var body: some View {
-        let rows = snapshot.hosts.flatMap { host in (host.services ?? []).map { (host: host, service: $0, id: "service:\(host.id):\($0.name)") } }
-        if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: 16) {
-                ForEach(rows, id: \.id) { host, service, id in
-                    let up = snapshot.uptime?[id]
-                    let known = confirmed && host.online(in: snapshot)
-                    HStack(spacing: 12) {
-                        Logo(name: host.name, size: 22)
-                            .overlay(alignment: .bottomTrailing) {
-                                Circle().fill(!known ? .gray : service.ok ? Issue.Level?.none.color : .red).frame(width: 9, height: 9)
-                                    .overlay { Circle().stroke(.background, lineWidth: 1.5) }.offset(x: 2, y: 2)
-                            }
-                        Text(service.name).font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8).frame(width: 66, alignment: .leading)
-                        UptimeStrip(hours: up?.hours ?? Array(repeating: nil, count: 24))
-                        Text(up.map { ratio($0.ratio) } ?? "—").font(.system(size: 13, weight: .medium)).monospacedDigit()
-                            .foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityValue(service.ok ? "正常" : "挂了")
-                }
-            }
-            .card()
+        HStack(spacing: 12) {
+            StatusLogo(name: service.host, size: 24, color: !confirmed || !service.online ? .gray : service.ok ? .green : .red)
+            Text(service.name).lineLimit(1).frame(width: 78, alignment: .leading)
+            UptimeStrip(hours: service.hours)
+            Text(service.ratio.map(ratio) ?? "—").font(.footnote).monospacedDigit().foregroundStyle(.secondary).frame(width: 54, alignment: .trailing)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(service.ok ? "正常" : "挂了")
     }
 }
 

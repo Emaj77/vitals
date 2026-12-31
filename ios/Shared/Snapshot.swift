@@ -6,8 +6,6 @@ struct Snapshot: Codable, Sendable {
     let quotas: [Quota]
     let quotasAt: Date?
     var usage: Usage?
-    /// host:<id>:cpu -> 48 个半小时点，没数据的为 nil。
-    var sparks: [String: [Double?]]?
     /// host:<id> 或 service:<主机>:<名称>。
     var uptime: [String: Uptime]?
     var bills: Bills?
@@ -291,9 +289,6 @@ extension Snapshot {
             ],
             quotasAt: now,
             usage: .sample(now: now),
-            sparks: Dictionary(uniqueKeysWithValues: [("macmini:cpu", 22.0), ("macmini:mem", 64), ("vps:cpu", 6), ("vps:mem", 43)].map { key, base in
-                ("host:\(key)", (0..<48).map { base * (1 + 0.45 * sin(Double($0) / 3.5) + 0.2 * sin(Double($0) * 1.7)) })
-            }),
             uptime: [
                 "host:macmini": .init(hours: Array(repeating: 1, count: 24), ratio: 1),
                 "host:vps": .init(hours: (0..<24).map { $0 == 15 ? 0.6 : 1 }, ratio: 0.9994),

@@ -8,16 +8,10 @@ struct ResetTimer: View {
     @State private var running = false
 
     var body: some View {
-        if let reset = window.resetsAt, reset > .now, reset.timeIntervalSinceNow <= 8 * 3600, ActivityAuthorizationInfo().areActivitiesEnabled {
-            Button {
+        if let reset = window.resetsAt, reset > .now, reset.timeIntervalSinceNow <= 8 * 3600 {
+            Button(running ? "停止倒计时" : "倒计时到 \(clock(reset))", systemImage: running ? "stop.fill" : "timer") {
                 Task { await toggle(reset) }
-            } label: {
-                Label(running ? "停止倒计时" : "倒计时到 \(clock(reset))", systemImage: running ? "stop.fill" : "timer")
-                    .font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(.primary.opacity(0.1), in: .capsule)
             }
-            .buttonStyle(Press())
             .sensoryFeedback(.success, trigger: running)
             .onAppear { running = current != nil }
         }

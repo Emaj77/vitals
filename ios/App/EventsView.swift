@@ -7,31 +7,26 @@ struct EventsView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            Group {
                 if let feed = store.feed {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if store.feedFailed { Label("连不上", systemImage: "wifi.slash").font(.footnote).foregroundStyle(.orange) }
-                        if feed.events.isEmpty {
-                            ContentUnavailableView("还没有动态", systemImage: "checkmark.circle").padding(.top, 140)
-                        }
+                    List {
+                        if store.feedFailed { Label("连不上", systemImage: "wifi.slash").foregroundStyle(.orange) }
                         ForEach(days(feed.events), id: \.day) { day, events in
-                            Text(title(day)).font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary).padding(.top, 6)
-                            VStack(alignment: .leading, spacing: 0) {
-                                ForEach(events) { row($0, last: $0.id == events.last?.id) }
-                            }
-                            .card()
+                            Section(title(day)) { ForEach(events) { EventRow(event: $0) } }
                         }
                     }
-                    .padding(16)
+                    .overlay { if feed.events.isEmpty { ContentUnavailableView("还没有动态", systemImage: "checkmark.circle") } }
+                    .refreshable { await store.refreshFeed() }
                 } else if store.feedFailed {
-                    ContentUnavailableView("连不上", systemImage: "wifi.slash", description: Text("下拉重试")).padding(.top, 160)
+                    ContentUnavailableView {
+                        Label("连不上", systemImage: "wifi.slash")
+                    } actions: {
+                        Button("重试") { Task { await store.refreshFeed() } }
+                    }
                 } else {
-                    ProgressView().padding(.top, 240)
+                    ProgressView()
                 }
             }
-            .frame(maxWidth: .infinity)
-            .background { Aurora(tint: Color(red: 0.55, green: 0.42, blue: 1.0)) }
-            .refreshable { await store.refreshFeed() }
             .toolbar {
                 Button("通知设置", systemImage: "slider.horizontal.3") { settings = true }.disabled(store.feed == nil)
             }
@@ -47,45 +42,39 @@ struct EventsView: View {
 
     private func title(_ day: Date) -> String {
         switch daysUntil(day, from: .now) {
-        case 0: return "今天"
-        case -1: return "昨天"
-        default:
-            let c = Calendar.current.dateComponents([.month, .day], from: day)
-            return "\(c.month!)月\(c.day!)日"
+        case 0: "今天"
+        case -1: "昨天"
+        default: monthDay(day)
         }
     }
+}
 
-    private func row(_ event: Feed.Event, last: Bool) -> some View {
-        let color = (event.level == 0 ? nil : Issue.Level(rawValue: event.level)).color
-        return HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon(event)).font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
-                .frame(width: 32, height: 32).background(color.opacity(0.16), in: .circle)
-                .background(alignment: .top) {
-                    if !last { Rectangle().fill(.primary.opacity(0.1)).frame(width: 1.5, height: 100).offset(y: 36) }
-                }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(event.title).font(.system(size: 15, weight: .medium)).fixedSize(horizontal: false, vertical: true)
-                if !event.body.isEmpty { Text(event.body).font(.system(size: 13)).foregroundStyle(.secondary) }
+private struct EventRow: View {
+    let event: Feed.Event
+
+    var body: some View {
+        LabeledContent {
+            Text(clock(event.at)).monospacedDigit()
+        } label: {
+            Label {
+                Text(event.title)
+                if !event.body.isEmpty { Text(event.body) }
+            } icon: {
+                Image(systemName: icon).foregroundStyle((event.level == 0 ? nil : Issue.Level(rawValue: event.level)).color)
             }
-            .padding(.top, 6)
-            Spacer(minLength: 8)
-            Text(clock(event.at)).font(.system(size: 13)).monospacedDigit().foregroundStyle(.secondary).padding(.top, 7)
         }
-        .padding(.bottom, last ? 0 : 18)
-        .clipped()
-        .accessibilityElement(children: .combine)
     }
 
-    private func icon(_ event: Feed.Event) -> String {
-        if event.level == 0 { return "checkmark" }
+    private var icon: String {
+        if event.level == 0 { return "checkmark.circle.fill" }
         return switch event.key.prefix(while: { $0 != ":" }) {
         case "offline": "wifi.slash"
-        case "service": "xmark.octagon"
-        case "disk": "internaldrive"
-        case "mem": "memorychip"
+        case "service": "xmark.octagon.fill"
+        case "disk": "internaldrive.fill"
+        case "mem": "memorychip.fill"
         case "quota": "gauge.with.dots.needle.100percent"
-        case "renew": "creditcard"
-        default: "bell"
+        case "renew": "creditcard.fill"
+        default: "bell.fill"
         }
     }
 }

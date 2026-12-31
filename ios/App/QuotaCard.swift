@@ -1,36 +1,36 @@
 import SwiftUI
 
-/// 一个服务的额度，版式照 Magpie 概览：多个账号时先合计，再逐个列出。
-struct QuotaCard: View {
+/// 一个服务的额度，内容照 Magpie 概览：多个账号时先合计，再逐个列出。
+struct QuotaBlock: View {
+    @Environment(Store.self) private var store
     let group: QuotaGroup
     let bill: Bills.Sub?
+    let stale: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        Block {
             HStack(spacing: 10) {
-                Logo(name: group.name, size: 30)
-                Text(group.name).font(.system(size: 18, weight: .semibold))
+                Logo(name: group.name, size: 28)
+                Text(group.name).font(.headline)
                 Spacer(minLength: 8)
-                if let price {
-                    Text(price).font(.system(size: 13)).monospacedDigit().foregroundStyle(.secondary)
-                }
+                if let price { Text(price).font(.footnote).monospacedDigit().foregroundStyle(.secondary) }
             }
             .lineLimit(1)
-            if group.accounts.count > 1 {
-                if group.total.account == nil { total.inset() }
-                ForEach(group.accounts) { quota in
-                    VStack(alignment: .leading, spacing: 12) {
-                        trend(quota) { AccountQuota(quota: quota) }
-                        timer(quota)
-                    }
-                    .inset()
+            if group.accounts.count > 1, group.total.account == nil {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("全部 \(group.accounts.count) 个账号").font(.subheadline).foregroundStyle(.secondary)
+                    ForEach(group.total.windows) { WindowMeter(window: $0) }
                 }
-            } else {
-                trend(group.total) { AccountQuota(quota: group.total) }
-                timer(group.total)
+            }
+            ForEach(group.accounts) { quota in
+                LinkRow(route: .quota(quota.id)) { AccountQuota(quota: quota) }
+                // 有窗口快用完、几小时内就恢复时，可以放到灵动岛倒计时
+                if store.activities, let window = quota.windows.first(where: { $0.part != true && $0.left(at: .now) <= 5 }) {
+                    ResetTimer(service: quota.name, window: window)
+                }
             }
         }
-        .card()
+        .opacity(stale ? 0.4 : 1)
     }
 
     private var price: String? {
@@ -39,27 +39,19 @@ struct QuotaCard: View {
         let price = money(bill.price, bill.currency)
         return bill.next.map { $0 >= today ? "\(price) · \(relativeDate($0, from: today))" : price } ?? price
     }
+}
 
-    /// 有窗口快用完、几小时内就恢复时，可以放到灵动岛倒计时。
-    @ViewBuilder private func timer(_ quota: Quota) -> some View {
-        if let window = quota.windows.first(where: { $0.part != true && $0.left(at: .now) <= 5 }) { ResetTimer(service: quota.name, window: window) }
-    }
+struct QuotaDetailView: View {
+    @Environment(Store.self) private var store
+    let id: String
 
-    private var total: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("全部 \(group.accounts.count) 个账号").font(.system(size: 13)).foregroundStyle(.secondary)
-            ForEach(group.total.windows) { WindowMeter(window: $0) }
+    var body: some View {
+        if let quota = store.snapshot?.quotas.first(where: { $0.id == id }) {
+            TrendPage(key: "quota:\(id)", lines: quota.windows.map { .init(id: $0.name, label: $0.label, kind: .left) }) {
+                Block { AccountQuota(quota: quota) }
+            }
+            .navigationTitle(quota.account ?? quota.name)
         }
-    }
-
-    private func trend(_ quota: Quota, @ViewBuilder label: () -> some View) -> some View {
-        NavigationLink {
-            TrendPage(key: "quota:\(quota.id)", lines: quota.windows.map { .init(id: $0.name, label: $0.label, kind: .left) }) {}
-                .navigationTitle(quota.account ?? quota.name)
-        } label: {
-            label().contentShape(.rect)
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -68,15 +60,17 @@ private struct AccountQuota: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let account = quota.account {
-                Text(account).font(.system(size: 14, weight: .medium)).lineLimit(1)
+            if let account = quota.account { Text(account).font(.subheadline.weight(.medium)).lineLimit(1) }
+            Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 12) {
+                ForEach(Array(stride(from: 0, to: quota.windows.count, by: 2)), id: \.self) { i in
+                    GridRow {
+                        WindowMeter(window: quota.windows[i], detail: true).gridCellColumns(quota.windows.count == 1 ? 2 : 1)
+                        if i + 1 < quota.windows.count { WindowMeter(window: quota.windows[i + 1], detail: true) }
+                    }
+                }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: min(2, quota.windows.count)), alignment: .leading, spacing: 14) {
-                ForEach(quota.windows) { WindowMeter(window: $0, detail: true) }
-            }
-            if let window = quota.running(at: .now) { RunsOut(window: window, date: .now).font(.system(size: 13)) }
+            if let window = quota.running(at: .now) { RunsOut(window: window, date: .now).font(.footnote) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -86,45 +80,39 @@ private struct WindowMeter: View {
     var detail = false
 
     var body: some View {
-        let used = window.used(at: .now), left = window.left(at: .now)
-        let even = detail ? window.evenLeft(at: .now) : nil
+        let now = Date.now
+        let used = window.used(at: now), left = window.left(at: now)
+        let even = detail ? window.evenLeft(at: now) : nil
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Text(window.label).foregroundStyle(.secondary).truncationMode(.middle)
                 Spacer(minLength: 4)
                 Text("剩余 \(percent(left))").fontWeight(.semibold).foregroundStyle(levelColor(used))
             }
-            .font(.system(size: 14))
+            .font(.footnote)
             Bar(value: left, height: 5, color: quotaColor(used: used), mark: even)
             if detail {
-                Group {
-                    if let amount = window.amount, let limit = window.limit {
-                        Text("\(max(0, limit - amount).formatted(.number.precision(.fractionLength(0)))) / \(limit.formatted(.number.precision(.fractionLength(0))))")
-                    }
-                    HStack(spacing: 8) {
-                        if let reset = window.resetsAt, reset > .now {
-                            Text("\(moment(reset, from: .now)) 重置")
-                            if let even, used < 100 {
-                                let pace = Int((left - even).rounded())
-                                Text("配速 \(pace > 0 ? "+" : pace < 0 ? "−" : "±")\(abs(pace))%")
-                                    .foregroundStyle(pace < 0 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                            }
-                        } else if used == 0 {
-                            Text("还没开始")
-                        }
-                    }
+                if let amount = window.amount, let limit = window.limit {
+                    Text("\(Int(max(0, limit - amount))) / \(Int(limit))").font(.caption).foregroundStyle(.secondary)
                 }
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+                footer(now, used: used, left: left, even: even).font(.caption).foregroundStyle(.secondary)
             }
         }
         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
         .accessibilityElement(children: .combine)
     }
-}
 
-private extension View {
-    func inset() -> some View {
-        padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.primary.opacity(0.055), in: .rect(cornerRadius: 16, style: .continuous))
+    @ViewBuilder private func footer(_ now: Date, used: Double, left: Double, even: Double?) -> some View {
+        if let reset = window.resetsAt, reset > now {
+            HStack(spacing: 6) {
+                Text("\(moment(reset, from: now)) 重置")
+                if let even, used < 100 {
+                    let pace = Int((left - even).rounded())
+                    Text("配速 \(pace > 0 ? "+" : pace < 0 ? "−" : "±")\(abs(pace))%").foregroundStyle(pace < 0 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                }
+            }
+        } else if used == 0 {
+            Text("还没开始")
+        }
     }
 }

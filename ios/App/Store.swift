@@ -1,11 +1,26 @@
+import ActivityKit
 import SwiftUI
+
+/// 概览里的一行服务。
+struct ServiceStatus: Identifiable {
+    let id, name, host: String
+    let ok, online: Bool
+    let hours: [Double?]
+    let ratio: Double?
+}
 
 /// 全 App 共用一份数据：首页一次请求拿齐，曲线按需取并留在本机，再次打开直接显示。
 @MainActor @Observable final class Store {
     enum Page: String { case overview, usage, bills, events }
 
     var page = Page.overview
-    private(set) var snapshot: Snapshot?
+    private(set) var snapshot: Snapshot? { didSet { derive() } }
+    // 每次拿到新数据只算一遍，滑动时不再重复分组排序
+    private(set) var groups: [QuotaGroup] = []
+    private(set) var issues: [Issue] = []
+    private(set) var services: [ServiceStatus] = []
+    /// 系统是否允许实时活动；查询要跨进程，放后台只查一次。
+    private(set) var activities = false
     private(set) var failed = false
     private(set) var feed: Feed?
     private(set) var feedFailed = false
@@ -17,6 +32,22 @@ import SwiftUI
         self.demo = demo
         snapshot = demo ? .sample(vpsOffline: offline) : API.cached
         feed = demo ? .sample : nil
+        derive() // 初始化里赋值不触发 didSet
+        Task { activities = await Task.detached { ActivityAuthorizationInfo().areActivitiesEnabled }.value }
+    }
+
+    private func derive() {
+        guard let snapshot else { return }
+        groups = snapshot.quotaGroups(at: .now)
+        issues = snapshot.issues(at: .now)
+        services = snapshot.hosts.flatMap { host in
+            (host.services ?? []).map { service in
+                let id = "service:\(host.id):\(service.name)"
+                let up = snapshot.uptime?[id]
+                return ServiceStatus(id: id, name: service.name, host: host.name, ok: service.ok, online: host.online(in: snapshot),
+                                     hours: up?.hours ?? Array(repeating: nil, count: 24), ratio: up?.ratio)
+            }
+        }
     }
 
     /// 旧数据照常显示，只是状态点先用灰色。
@@ -26,8 +57,8 @@ import SwiftUI
         guard !demo else { return }
         do {
             let fresh = try await API.fetch()
-            withAnimation(.smooth(duration: 0.6)) { snapshot = fresh }
-            failed = false
+            snapshot = fresh
+            if failed { failed = false }
             await Alerts.check(fresh)
             warm(fresh)
         } catch is CancellationError {
@@ -61,7 +92,8 @@ import SwiftUI
         let fresh = try await API.history(key: key, hours: hours)
         let id = "\(key)|\(hours)"
         histories[id] = fresh
-        try? JSONEncoder().encode(fresh).write(to: Self.file(id), options: .atomic)
+        let file = Self.file(id)
+        Task.detached(priority: .utility) { try? JSONEncoder().encode(fresh).write(to: file, options: .atomic) }
         return fresh
     }
 

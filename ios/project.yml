@@ -29,6 +29,7 @@ targets:
         CFBundleDevelopmentRegion: zh-Hans
         UILaunchScreen: {}
         NSSupportsLiveActivities: true
+        CADisableMinimumFrameDurationOnPhone: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: ["$(VITALS_BUNDLE_ID).refresh"]

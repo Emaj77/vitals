@@ -23,28 +23,21 @@ struct TrendPage<Header: View>: View {
     @State private var history: History?
     @State private var shownHours = 24
     @State private var failed = false
+    @State private var end = Date.now
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                header
-                Picker("时段", selection: $hours) {
-                    Text("24 小时").tag(24)
-                    Text("7 天").tag(168)
-                }
-                .pickerStyle(.segmented)
-                if failed { Label("连不上", systemImage: "wifi.slash").font(.footnote).foregroundStyle(.orange) }
-                ForEach(lines) { line in
-                    TrendCard(line: line, points: history?.series[line.id], hours: shownHours)
-                }
+        Scroller {
+            header
+            Picker("时段", selection: $hours) {
+                Text("24 小时").tag(24)
+                Text("7 天").tag(168)
             }
-            .padding(16)
+            .pickerStyle(.segmented)
+            if failed { Label("连不上", systemImage: "wifi.slash").foregroundStyle(.orange) }
+            ForEach(lines) { line in
+                Block { TrendCard(line: line, points: history?.series[line.id], hours: shownHours, end: end) }
+            }
         }
-        #if DEBUG
-        .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-bottom") ? .bottom : .top)
-        #endif
-        .frame(maxWidth: .infinity)
-        .background { Aurora(tint: Tone.cpu) }
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task(id: hours) {
@@ -56,6 +49,7 @@ struct TrendPage<Header: View>: View {
     private func show(_ new: History, _ span: Int) {
         history = new
         shownHours = span
+        end = .now
     }
 
     private func load() async {
@@ -77,6 +71,7 @@ private struct TrendCard: View {
     let line: TrendLine
     let points: [[Double]]?
     let hours: Int
+    let end: Date
     @State private var picked: Date?
 
     var body: some View {
@@ -85,11 +80,11 @@ private struct TrendCard: View {
         let shown = active ?? samples.last
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(line.label).font(.system(size: 16, weight: .semibold))
+                Text(line.label).font(.headline)
                 Spacer(minLength: 8)
                 if let active { Text(stamp(active.date)).font(.footnote).foregroundStyle(.secondary) }
                 if let shown {
-                    Text(text(shown.value)).font(.system(size: 17, weight: .bold, design: .rounded)).foregroundStyle(level(shown.value))
+                    Text(text(shown.value)).font(.headline).foregroundStyle(level(shown.value))
                 }
             }
             .monospacedDigit().lineLimit(1)
@@ -100,11 +95,7 @@ private struct TrendCard: View {
             } else {
                 LineChart(samples: samples, active: active, start: start, end: end, top: top(samples), gap: hours == 24 ? 900 : 5400, color: color)
                     .frame(height: 112)
-                    .overlay { GeometryReader { geo in
-                        Color.clear.contentShape(.rect).gesture(Scrub { x in
-                            picked = x.map { start.addingTimeInterval(end.timeIntervalSince(start) * min(1, max(0, $0 / geo.size.width))) }
-                        })
-                    } }
+                    .overlay { ScrubArea { part in picked = part.map { start.addingTimeInterval(Double(hours) * 3600 * $0) } } }
                     .sensoryFeedback(.selection, trigger: active?.date)
                 HStack {
                     ForEach(0..<5) { i in
@@ -112,10 +103,9 @@ private struct TrendCard: View {
                         if i < 4 { Spacer(minLength: 0) }
                     }
                 }
-                .font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary)
+                .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
             }
         }
-        .card()
     }
 
     private var samples: [LineChart.Sample] {
@@ -126,7 +116,6 @@ private struct TrendCard: View {
         }
     }
 
-    private var end: Date { .now }
     private var start: Date { end.addingTimeInterval(-Double(hours) * 3600) }
 
     private var color: Color {
@@ -152,16 +141,11 @@ private struct TrendCard: View {
         }
     }
 
-    private func tick(_ date: Date) -> String { hours == 24 ? clock(date) : day(date) }
-    private func stamp(_ date: Date) -> String { hours == 24 ? clock(date) : "\(day(date)) \(clock(date))" }
-
-    private func day(_ date: Date) -> String {
-        let c = Calendar.current.dateComponents([.month, .day], from: date)
-        return "\(c.month!)/\(c.day!)"
-    }
+    private func tick(_ date: Date) -> String { hours == 24 ? clock(date) : monthDay(date) }
+    private func stamp(_ date: Date) -> String { hours == 24 ? clock(date) : "\(monthDay(date)) \(clock(date))" }
 }
 
-/// 直接画路径。系统图表库给每个点建一个标记，一页五条线要上千个，打开时明显卡。
+/// 用 Canvas 画。实测 288 个点约 1.4 毫秒，Swift Charts 最快的写法也要 7 毫秒，一页有五条。
 struct LineChart: View {
     struct Sample {
         let date: Date
@@ -216,7 +200,6 @@ struct LineChart: View {
             }
             close()
             canvas.fill(area, with: .linearGradient(Gradient(colors: [color.opacity(0.38), color.opacity(0.02)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
-            canvas.stroke(line, with: .color(color.opacity(0.25)), style: .init(lineWidth: 6, lineCap: .round, lineJoin: .round))
             canvas.stroke(line, with: .color(color), style: .init(lineWidth: 2, lineCap: .round, lineJoin: .round))
             canvas.fill(dots, with: .color(color))
             if let active {
