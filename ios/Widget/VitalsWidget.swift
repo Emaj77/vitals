@@ -47,6 +47,42 @@ struct EntryView: View {
     }
 }
 
+struct BillsProvider: TimelineProvider {
+    func placeholder(in context: Context) -> BillsEntry { BillsEntry(date: .now, bills: .sample()) }
+
+    func getSnapshot(in context: Context, completion: @escaping @Sendable (BillsEntry) -> Void) {
+        completion(BillsEntry(date: .now, bills: API.cachedBills ?? .sample()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<BillsEntry>) -> Void) {
+        Task {
+            let bills: Bills?
+            do { bills = try await API.bills() } catch { bills = API.cachedBills }
+            let now = Date.now
+            let calendar = Calendar.current
+            let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))!
+            // 第二个 entry 在次日零点，相对日期自然顺延
+            completion(Timeline(
+                entries: [
+                    BillsEntry(date: now, bills: bills),
+                    BillsEntry(date: tomorrow, bills: bills),
+                ],
+                policy: .after(now.addingTimeInterval(30 * 60))
+            ))
+        }
+    }
+}
+
+struct BillsEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: BillsEntry
+
+    var body: some View {
+        BillsWidgetView(entry: entry, family: family)
+            .containerBackground(for: .widget) { WidgetBackdrop() }
+    }
+}
+
 struct PushHandler: WidgetPushHandler {
     func pushTokenDidChange(_ pushInfo: WidgetPushInfo, widgets: [WidgetInfo]) {
         let token = pushInfo.token
@@ -54,7 +90,6 @@ struct PushHandler: WidgetPushHandler {
     }
 }
 
-@main
 struct VitalsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "status", provider: Provider()) { EntryView(entry: $0) }
@@ -62,5 +97,22 @@ struct VitalsWidget: Widget {
             .description("订阅额度、VPS 和 Mac mini")
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular])
             .pushHandler(PushHandler.self)
+    }
+}
+
+struct BillsWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "bills", provider: BillsProvider()) { BillsEntryView(entry: $0) }
+            .configurationDisplayName("近期续费")
+            .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
+            .pushHandler(PushHandler.self)
+    }
+}
+
+@main
+struct VitalsWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        VitalsWidget()
+        BillsWidget()
     }
 }

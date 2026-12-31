@@ -2,8 +2,20 @@ import SwiftUI
 import WidgetKit
 
 struct ContentView: View {
+    var body: some View {
+        TabView {
+            StatusView()
+                .tabItem { Label("状态", systemImage: "waveform.path.ecg") }
+            BillsView()
+                .tabItem { Label("账本", systemImage: "creditcard") }
+        }
+    }
+}
+
+private struct StatusView: View {
     @Environment(\.scenePhase) private var phase
     @State private var snapshot = API.cached
+    @State private var bills = API.cachedBills
     @State private var failed = false
 
     var body: some View {
@@ -41,7 +53,15 @@ struct ContentView: View {
                         HStack(spacing: 18) {
                             LogoRing(name: quota.name, value: quota.tightest(at: .now).used(at: .now), size: 68)
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(quota.name).font(.system(size: 18, weight: .semibold))
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(quota.name).font(.system(size: 18, weight: .semibold)).lineLimit(1)
+                                    if let bills, let sub = bills.sub(forQuota: quota) {
+                                        let today = Calendar.current.startOfDay(for: .now)
+                                        let price = money(sub.price, sub.currency)
+                                        Text(sub.next.map { $0 >= today ? "\(price) · \(relativeDate($0, from: today))" : price } ?? price)
+                                            .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                }
                                 ForEach(quota.windows) { WindowRow(window: $0, date: .now, size: 14) }
                                 if let window = quota.running(at: .now) { RunsOut(window: window, date: .now).font(.system(size: 14)) }
                             }
@@ -83,6 +103,14 @@ struct ContentView: View {
         } catch {
             failed = true
         }
+        do {
+            let fresh = try await API.bills()
+            if fresh?.at != bills?.at { WidgetCenter.shared.reloadTimelines(ofKind: "bills") }
+            bills = fresh
+        } catch is CancellationError {
+        } catch let error as URLError where error.code == .cancelled {
+        } catch {
+        }
     }
 }
 
@@ -105,7 +133,7 @@ private struct ServiceGrid: View {
     }
 }
 
-private extension View {
+extension View {
     func card() -> some View {
         padding(18).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 24, style: .continuous))

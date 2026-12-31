@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { conditions, evaluate } from "../src/alerts.js";
+import { conditions, evaluate, pruneRenewKeys } from "../src/alerts.js";
 
 const NOW = 1_800_000_000;
 
@@ -314,4 +314,159 @@ test("整套流程：conditions 产出交给 evaluate，服务挂掉到恢复", 
   );
   assert.deepEqual(r3.notify, [{ key: "service:h1:api", title: "api 已恢复", body: "" }]);
   assert.equal("service:h1:api" in r3.state, false);
+});
+
+// 北京时间 2026-12-31 10:00 起算的辅助函数
+const shanghai = (y, m, d, hh, mm = 0) => Math.floor(Date.UTC(y, m - 1, d, hh, mm) / 1000) - 8 * 3600;
+const utc = (y, m, d, hh, mm = 0) => Math.floor(Date.UTC(y, m - 1, d, hh, mm) / 1000);
+
+function billsStatus(now, billsOver = {}, over = {}) {
+  return {
+    now,
+    hosts: [],
+    quotas: [],
+    quotasAt: null,
+    bills: {
+      at: now,
+      today: "2026-12-31",
+      currency: "CNY",
+      upcoming: [{ id: "s1", name: "示例视频", date: "2026-12-31", price: 9.99, currency: "USD", amount: 70.1 }],
+      ...billsOver,
+    },
+    ...over,
+  };
+}
+
+const renews = (list) => list.filter((x) => x.key.startsWith("renew:"));
+
+test("续费提醒：0/1/3 天提醒，4 天和已过期不提醒", () => {
+  const now = shanghai(2026, 12, 31, 10, 0);
+  const dates = [
+    ["d0", "2026-12-31", "今天续费"],
+    ["d1", "2027-01-01", "明天续费"],
+    ["d2", "2027-01-02", "2 天后续费"],
+    ["d3", "2027-01-03", "3 天后续费"],
+    ["d4", "2027-01-04", null],
+    ["past", "2026-12-30", null],
+  ];
+  const upcoming = dates.map(([id, date]) => ({
+    id,
+    name: "示例",
+    date,
+    price: 9.99,
+    currency: "USD",
+    amount: 70.1,
+  }));
+  const c = conditions(billsStatus(now, { upcoming }));
+  const keys = renews(c).map((x) => x.key);
+  assert.deepEqual(keys, [
+    "renew:d0:2026-12-31",
+    "renew:d1:2027-01-01",
+    "renew:d2:2027-01-02",
+    "renew:d3:2027-01-03",
+  ]);
+  assert.deepEqual(find(c, "renew:d0:2026-12-31"), {
+    key: "renew:d0:2026-12-31",
+    level: 1,
+    hold: 0,
+    title: "示例 今天续费",
+    body: "¥70.10",
+    clear: null,
+  });
+  assert.equal(find(c, "renew:d1:2027-01-01").title, "示例 明天续费");
+  assert.equal(find(c, "renew:d2:2027-01-02").title, "示例 2 天后续费");
+  assert.equal(find(c, "renew:d3:2027-01-03").title, "示例 3 天后续费");
+});
+
+test("续费提醒：只在本地 9:00–22:00 输出（8:59/9:00/22:00/22:01 边界）", () => {
+  const count = (now) => renews(conditions(billsStatus(now))).length;
+  assert.equal(count(shanghai(2026, 12, 31, 8, 59)), 0);
+  assert.equal(count(shanghai(2026, 12, 31, 9, 0)), 1);
+  assert.equal(count(shanghai(2026, 12, 31, 22, 0)), 1);
+  assert.equal(count(shanghai(2026, 12, 31, 22, 1)), 0);
+});
+
+test("续费提醒：本地今天和时段由 now 与 status.tz 算出，不用 bills.today", () => {
+  // 账本 today 故意写错，仍按本地时区的今天判断天数
+  const now = shanghai(2026, 12, 31, 10, 0);
+  const c = conditions(billsStatus(now, { today: "1999-01-01" }));
+  assert.equal(renews(c).length, 1);
+  assert.equal(renews(c)[0].key, "renew:s1:2026-12-31");
+
+  // UTC 16:00 = 上海次日 00:00：UTC 在窗口内，上海不在窗口内
+  const instant = utc(2026, 12, 31, 16, 0);
+  const upcoming = [{ id: "s1", name: "示例", date: "2026-12-31", price: 1, currency: "USD", amount: 1 }];
+  assert.equal(renews(conditions(billsStatus(instant, { upcoming }, { tz: "UTC" }))).length, 1);
+  assert.equal(renews(conditions(billsStatus(instant, { upcoming }, { tz: "Asia/Shanghai" }))).length, 0);
+  assert.equal(renews(conditions(billsStatus(instant, { upcoming }))).length, 0);
+});
+
+test("续费提醒：bills 过期超过 24 小时不输出", () => {
+  const now = shanghai(2026, 12, 31, 10, 0);
+  assert.equal(renews(conditions(billsStatus(now, { at: now - 86399 }))).length, 1);
+  assert.equal(renews(conditions(billsStatus(now, { at: now - 86400 }))).length, 0);
+  assert.equal(renews(conditions(billsStatus(now, { at: null }))).length, 0);
+  const noBills = billsStatus(now);
+  delete noBills.bills;
+  assert.equal(renews(conditions(noBills)).length, 0);
+});
+
+test("续费提醒：金额格式（整数、两位小数、币种符号、回退原价）", () => {
+  const now = shanghai(2026, 12, 31, 10, 0);
+  const upcoming = [
+    { id: "a", name: "整数", date: "2026-12-31", price: 1, currency: "USD", amount: 70 },
+    { id: "b", name: "小数", date: "2026-12-31", price: 1, currency: "USD", amount: 70.5 },
+    { id: "c", name: "美元", date: "2026-12-31", price: 1, currency: "USD", amount: 9.99 },
+    { id: "d", name: "其他", date: "2026-12-31", price: 1, currency: "USD", amount: 12.34 },
+    { id: "e", name: "回退", date: "2026-12-31", price: 9.99, currency: "USD", amount: null },
+    { id: "f", name: "回退整数", date: "2026-12-31", price: 70, currency: "CNY", amount: null },
+  ];
+  const bodyFor = (currency) => {
+    const c = conditions(billsStatus(now, { currency, upcoming }));
+    return Object.fromEntries(renews(c).map((x) => [x.key.split(":")[1], x.body]));
+  };
+  const cny = bodyFor("CNY");
+  assert.equal(cny.a, "¥70");
+  assert.equal(cny.b, "¥70.50");
+  assert.equal(cny.c, "¥9.99");
+  assert.equal(cny.d, "¥12.34");
+  assert.equal(cny.e, "$9.99");
+  assert.equal(cny.f, "¥70");
+
+  assert.equal(bodyFor("USD").a, "$70");
+  assert.equal(bodyFor("USD").c, "$9.99");
+  const eur = bodyFor("EUR");
+  assert.equal(eur.a, "70 EUR");
+  assert.equal(eur.b, "70.50 EUR");
+  assert.equal(eur.d, "12.34 EUR");
+  // 回退时用原币种
+  assert.equal(eur.e, "$9.99");
+});
+
+test("续费提醒：同一笔经 evaluate 只通知一次", () => {
+  const now = shanghai(2026, 12, 31, 10, 0);
+  const r1 = evaluate(conditions(billsStatus(now)), {}, now);
+  assert.deepEqual(renews(r1.notify).length, 1);
+  assert.deepEqual(renews(r1.notify)[0], {
+    key: "renew:s1:2026-12-31",
+    title: "示例视频 今天续费",
+    body: "¥70.10",
+  });
+  const r2 = evaluate(conditions(billsStatus(now + 60)), r1.state, now + 60);
+  assert.equal(renews(r2.notify).length, 0);
+});
+
+test("pruneRenewKeys：删除 date < today 的续费 key，保留其余且不改入参", () => {
+  const state = {
+    "renew:s1:2026-12-30": { level: 1, since: 1, notified: 1 },
+    "renew:a:b:2026-12-30": { level: 1, since: 1, notified: 1 },
+    "renew:s1:2026-12-31": { level: 1, since: 1, notified: 1 },
+    "renew:s2:2027-01-03": { level: 1, since: 1, notified: 1 },
+    "offline:h1": { level: 2, since: 1, notified: 2 },
+  };
+  const snapshot = structuredClone(state);
+  const out = pruneRenewKeys(state, "2026-12-31");
+  assert.deepEqual(Object.keys(out).sort(), ["offline:h1", "renew:s1:2026-12-31", "renew:s2:2027-01-03"]);
+  assert.deepEqual(out["renew:s2:2027-01-03"], state["renew:s2:2027-01-03"]);
+  assert.deepEqual(state, snapshot);
 });

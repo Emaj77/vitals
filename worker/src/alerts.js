@@ -8,8 +8,42 @@ const DISK_WARN = 90;
 const DISK_CRIT = 95;
 const QUOTA_WARN = 80;
 const QUOTA_CRIT = 95;
+const DAY = 86400;
+const RENEW_DAYS = 3;
+const DEFAULT_TZ = "Asia/Shanghai";
+const SYMBOLS = { CNY: "¥", USD: "$" };
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+
+// 用 now 和时区算出本地日期与分钟数，不依赖账本给的 today
+function localClock(now, tz) {
+  const opts = { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+  const timeZone = typeof tz === "string" && tz ? tz : DEFAULT_TZ;
+  let parts;
+  try {
+    parts = new Intl.DateTimeFormat("en-CA", { ...opts, timeZone }).formatToParts(new Date(now * 1000));
+  } catch {
+    parts = new Intl.DateTimeFormat("en-CA", { ...opts, timeZone: DEFAULT_TZ }).formatToParts(new Date(now * 1000));
+  }
+  const get = (type) => parts.find((p) => p.type === type)?.value ?? "";
+  return {
+    today: `${get("year")}-${get("month")}-${get("day")}`,
+    minutes: Number(get("hour")) * 60 + Number(get("minute")),
+  };
+}
+
+const dayNumber = (s) => {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const ms = Date.parse(`${s}T00:00:00Z`);
+  return Number.isFinite(ms) ? ms / 86400000 : null;
+};
+
+function money(value, currency) {
+  if (!isNum(value)) return "";
+  const text = Number.isInteger(value) ? String(value) : value.toFixed(2);
+  if (SYMBOLS[currency]) return `${SYMBOLS[currency]}${text}`;
+  return currency ? `${text} ${currency}` : text;
+}
 
 function item(key, level, hold, title, body, clear, near) {
   const out = { key, level, hold, title, body, clear };
@@ -96,7 +130,38 @@ export function conditions(status) {
     }
   }
 
+  const bills = status?.bills;
+  if (bills && isNum(bills.at) && now - bills.at < DAY) {
+    const { today, minutes } = localClock(now, status?.tz);
+    // 9:00–22:00 才提醒，避免半夜推送
+    if (minutes >= 9 * 60 && minutes <= 22 * 60) {
+      const todayNo = dayNumber(today);
+      for (const up of Array.isArray(bills.upcoming) ? bills.upcoming : []) {
+        if (!up || typeof up.id !== "string" || typeof up.name !== "string" || typeof up.date !== "string") continue;
+        const dateNo = dayNumber(up.date);
+        if (dateNo == null || todayNo == null) continue;
+        const days = dateNo - todayNo;
+        if (days < 0 || days > RENEW_DAYS) continue;
+        const when = days === 0 ? "今天" : days === 1 ? "明天" : `${days} 天后`;
+        const body = isNum(up.amount) ? money(up.amount, bills.currency) : money(up.price, up.currency);
+        out.push(item(`renew:${up.id}:${up.date}`, 1, 0, `${up.name} ${when}续费`, body, null));
+      }
+    }
+  }
+
   return out;
+}
+
+/** 清掉已过期的续费通知状态，避免越积越多。 */
+export function pruneRenewKeys(state, today) {
+  if (!state || typeof state !== "object" || typeof today !== "string") return { ...(state ?? {}) };
+  const next = {};
+  for (const [key, value] of Object.entries(state)) {
+    const match = /^renew:(.+):(\d{4}-\d{2}-\d{2})$/.exec(key);
+    if (match && match[2] < today) continue;
+    next[key] = value;
+  }
+  return next;
 }
 
 export function evaluate(conds, state, now) {

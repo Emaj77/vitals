@@ -1,4 +1,5 @@
-import { conditions, evaluate } from "./alerts.js";
+import { conditions, evaluate, pruneRenewKeys } from "./alerts.js";
+import { billsReady, fetchBills } from "./bills.js";
 import { KEEP, history, hostSeries, quotaSeries, recordSamples, withForecast } from "./history.js";
 import { pushAll, pushReady } from "./push.js";
 
@@ -99,18 +100,43 @@ async function register(request, env) {
 }
 
 async function checkAlerts(env) {
-  const row = await env.DB.prepare("SELECT payload FROM reports WHERE key = 'alerts'").first();
-  const before = row ? JSON.parse(row.payload) : {};
+  const { results } = await env.DB.prepare("SELECT key, payload FROM reports WHERE key IN ('alerts', 'bills')").all();
+  const rows = Object.fromEntries(results.map((r) => [r.key, r.payload]));
+  const before = rows.alerts ? JSON.parse(rows.alerts) : {};
+  const bills = rows.bills ? JSON.parse(rows.bills) : null;
   const now = await current(env);
-  const { state, notify } = evaluate(conditions(now), before, now.now);
+  const { state, notify } = evaluate(conditions({ ...now, bills }), before, now.now);
   if (notify.length) {
     for (const key of await pushAll(env, notify, now.now)) {
       // 没送到的按没通知过处理，下一分钟重试
       state[key] = before[key] ?? { ...state[key], notified: 0 };
     }
   }
-  const after = JSON.stringify(state);
+  const pruned = bills?.today ? pruneRenewKeys(state, bills.today) : state;
+  const after = JSON.stringify(pruned);
   if (after !== JSON.stringify(before)) await env.DB.prepare(PUT).bind("alerts", after, Date.now()).run();
+}
+
+async function billsView(env) {
+  const row = await env.DB.prepare("SELECT payload FROM reports WHERE key = 'bills'").first();
+  return json({ bills: row ? JSON.parse(row.payload) : null });
+}
+
+// 每 30 分钟拉一次；还没有数据时每分钟都试，失败保留旧数据
+async function refreshBills(env, minute) {
+  if (!billsReady(env)) return;
+  try {
+    if (minute % 30 !== 0) {
+      const row = await env.DB.prepare("SELECT key FROM reports WHERE key = 'bills'").first();
+      if (row) return;
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const data = await fetchBills(env, now);
+    await env.DB.prepare(PUT).bind("bills", JSON.stringify(data), Date.now()).run();
+  } catch (e) {
+    // 拉取失败只记日志，保留旧数据，不影响告警和清理
+    console.error("bills", String(e?.message ?? e));
+  }
 }
 
 export default {
@@ -121,6 +147,7 @@ export default {
     const phone = {
       "GET /status": async () => json(await current(env)),
       "GET /history": () => trend(env, searchParams),
+      "GET /bills": () => billsView(env),
       "POST /devices": () => register(request, env),
     }[`${request.method} ${pathname}`];
     if (!phone) return json({ error: "not found" }, 404);
@@ -128,8 +155,10 @@ export default {
   },
 
   async scheduled(event, env) {
+    const minute = new Date(event.scheduledTime).getUTCMinutes();
     if (pushReady(env)) await checkAlerts(env);
-    if (new Date(event.scheduledTime).getUTCMinutes() === 0) {
+    await refreshBills(env, minute);
+    if (minute === 0) {
       await env.DB.prepare("DELETE FROM samples WHERE at < ?1").bind(Math.floor(Date.now() / 1000) - KEEP).run();
     }
   },

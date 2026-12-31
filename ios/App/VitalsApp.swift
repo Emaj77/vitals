@@ -11,7 +11,11 @@ struct VitalsApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-gallery") {
+            if ProcessInfo.processInfo.arguments.contains("-bills") {
+                BillsView(preview: .sample())
+            } else if ProcessInfo.processInfo.arguments.contains("-billsgallery") {
+                BillsGallery()
+            } else if ProcessInfo.processInfo.arguments.contains("-gallery") {
                 Gallery()
             } else if ProcessInfo.processInfo.arguments.contains("-trend") {
                 NavigationStack { TrendView(title: "Mac mini", key: "host:macmini", names: [("cpu", "CPU"), ("mem", "内存"), ("disk", "磁盘")]) }

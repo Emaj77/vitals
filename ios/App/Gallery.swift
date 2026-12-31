@@ -37,4 +37,30 @@ struct Gallery: View {
         .background(WidgetBackdrop()).clipShape(.rect(cornerRadius: 22))
     }
 }
+
+/// 账本小组件预览：启动参数 -billsgallery。
+struct BillsGallery: View {
+    private let bills = Bills.sample()
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                HStack(spacing: 16) {
+                    tile(.systemSmall, 158, 158)
+                    tile(.accessoryRectangular, 160, 72, padding: 4)
+                }
+                tile(.systemMedium, 338, 158)
+            }
+            .padding(.vertical, 8)
+        }
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemGray4))
+    }
+
+    private func tile(_ family: WidgetFamily, _ w: CGFloat, _ h: CGFloat, padding: CGFloat = 16) -> some View {
+        BillsWidgetView(entry: BillsEntry(date: .now, bills: bills), family: family)
+            .padding(padding).frame(width: w, height: h)
+            .background(WidgetBackdrop()).clipShape(.rect(cornerRadius: 22))
+    }
+}
 #endif

@@ -7,6 +7,8 @@ struct Logo: View {
     let name: String
     let size: CGFloat
     var mono = false
+    /// 账本订阅名只要包含已有标志名就复用（如 "Claude Pro"）。
+    var contains = false
 
     private struct Mark {
         var image: String
@@ -33,8 +35,14 @@ struct Logo: View {
         .accessibilityLabel(name)
     }
 
+    private var resolvedName: String {
+        if Self.marks[name] != nil || !contains { return name }
+        let lower = name.lowercased()
+        return Self.marks.keys.first { lower.contains($0.lowercased()) } ?? name
+    }
+
     @ViewBuilder private var full: some View {
-        if let mark = Self.marks[name] {
+        if let mark = Self.marks[resolvedName] {
             ZStack {
                 Circle().fill(mark.disc)
                 picture(mark.image, tint: mark.tint).frame(width: size * mark.scale, height: size * mark.scale)
@@ -49,7 +57,7 @@ struct Logo: View {
     }
 
     @ViewBuilder private var flat: some View {
-        if let mark = Self.marks[name] {
+        if let mark = Self.marks[resolvedName] {
             picture(mark.monoImage ?? mark.image, tint: .primary).padding(size * 0.08)
         } else {
             symbol(0.68)

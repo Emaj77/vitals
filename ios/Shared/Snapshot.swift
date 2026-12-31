@@ -114,7 +114,7 @@ enum API {
         return text.contains(#/<key>aps-environment</key>\s*<string>development/#)
     }
 
-    private static func send(_ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
+    static func send(_ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
         let info = Bundle.main.infoDictionary!
         var url = URLComponents(string: "https://\(info["VitalsHost"] as! String)\(path)")!
         if !query.isEmpty { url.queryItems = query }
