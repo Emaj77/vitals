@@ -51,7 +51,7 @@ targets:
     info:
       path: build/Widget-Info.plist
       properties:
-        CFBundleDisplayName: Vitals
+        CFBundleDisplayName: Vitals 小组件
         CFBundleName: VitalsStatusWidget
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
