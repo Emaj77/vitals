@@ -24,7 +24,7 @@ targets:
     info:
       path: build/App-Info.plist
       properties:
-        CFBundleDisplayName: Vitals
+        CFBundleDisplayName: Vitals 状态
         CFBundleName: VitalsStatus
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
