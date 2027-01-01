@@ -9,7 +9,7 @@ xcodegen generate --quiet
 case "${1:-}" in
 device)
 	xcodebuild -quiet -project Vitals.xcodeproj -scheme Vitals -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/dd-device $AUTH build
-	xcrun devicectl device install app --device "$DEVICE" build/dd-device/Build/Products/Release-iphoneos/Vitals.app
+	xcrun devicectl device install app --device "$DEVICE" build/dd-device/Build/Products/Release-iphoneos/VitalsStatus.app
 	;;
 upload)
 	xcodebuild -quiet -project Vitals.xcodeproj -scheme Vitals -configuration Release -destination 'generic/platform=iOS' -archivePath build/Vitals.xcarchive CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M)" $AUTH archive
